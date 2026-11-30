@@ -125,6 +125,30 @@
                      :attrs attrs})))
    {} nodes-in))
 
+(def ^:private sides #{"top" "right" "bottom" "left"})
+
+(def ^:private end-off-max
+  "Past this an end sits far beyond any side, which clamps it anyway."
+  100000)
+
+(defn- edge-ends
+  "{elk-id [side off]}: an edge's ends put on a side — `v`, its :ends,
+  holds one per end of its key [a b], `resolved` (each {:eid}), nil for
+  an end left free. Malformed, it warns and puts none."
+  [v resolved a b warn!]
+  (let [end-ok? (fn [x] (or (nil? x)
+                            (and (vector? x) (= 2 (count x))
+                                 (contains? sides (some-> (first x) ident->str))
+                                 (number? (second x)) (<= 0 (second x) end-off-max))))]
+    (cond
+      (nil? v) {}
+      (and (vector? v) (= 2 (count v)) (every? end-ok? v))
+      (into {} (keep (fn [[r x]] (when (some? x) [(:eid r) [(ident->str (first x)) (second x)]])))
+            (map vector resolved v))
+      :else (do (warn! (str "edge [" a " " b "]: :ends must be [end end], each nil or [side offset] — "
+                            "side :top, :right, :bottom or :left, offset a number from 0 to " end-off-max " — ignored"))
+                {}))))
+
 (defn- build-edges [edges-in nodes box-names warn!]
   (let [warned (atom #{})
         resolve-end
@@ -170,6 +194,7 @@
                                           :-))
                           [src tgt] (if (= dir :<-) [rb ra] [ra rb])]
                       {:id (str "e" i)
+                       :ends (edge-ends (:ends e) [ra rb] a b warn!)
                        :source (:name src)
                        :target (:name tgt)
                        :source-id (:eid src)

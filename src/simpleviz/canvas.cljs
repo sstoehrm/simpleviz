@@ -575,6 +575,22 @@
             (recur (+ x step))))
         (set! (.-globalAlpha ctx) 1)))))
 
+;; the ends of edges that can be dragged along a side while arranging,
+;; [{:x :y}] in graph units, drawn as small rings; nil: none
+(def handles (atom nil))
+(defn set-handles! [pts] (reset! handles pts) (request-paint!))
+
+(defn- paint-handles! [ctx k]
+  (when-let [pts @handles]
+    (set! (.-strokeStyle ctx) (:accent @palette))
+    (set! (.-fillStyle ctx) (:bg @palette))
+    (set! (.-lineWidth ctx) (/ 1.5 k))
+    (doseq [p pts]
+      (.beginPath ctx)
+      (.arc ctx (:x p) (:y p) (/ 3.5 k) 0 (* 2 js/Math.PI))
+      (.fill ctx)
+      (.stroke ctx))))
+
 (defn paint!
   "Paint scene sc — or, while a step's animation runs to it, the frame
   on the way — the items whose ids are in the set `selected` drawn
@@ -603,6 +619,7 @@
           text? (>= (* k 11) scene/TEXT-MIN-PX)]
       (paint-grid! ctx vr k)
       (paint-items! ctx sc2 vr selected text?)
+      (paint-handles! ctx k)
       (paint-marquee! ctx k))))
 
 (defn clear!

@@ -1219,7 +1219,7 @@
       "⇩ opens the export menu: PNG downloads the diagram as an image, SVG as a vector drawing, both with the source EDN embedded. Either can be served again, compared, or turned back into EDN with \"simpleviz extract\".")
      (help-section
       "Manual layout"
-      "✥ (top right) places nodes and boxes by hand: the first time, every top-level node and box gets a :pos [col row] on a grid of 20 px cells, where the layout had it (Ctrl+Z takes that back). While ✥ is on, drag a node or box — a box by its header or an empty part, its contents along — and it snaps cell by cell inside what holds it; letting go writes its :pos, counted inside its box for a nested one. The first drag inside a box places all it holds where it is, in the same edit, and the box then fits what it holds. ✥ or Esc ends arranging. Boxes nobody arranged inside still lay out their insides; edges between elements placed by hand run level where their ends share rows, plumb where they share columns, else bend once at a right angle — round an element in the way when they can. auto drops every :pos, after asking.")
+      "✥ (top right) places nodes and boxes by hand: the first time, every top-level node and box gets a :pos [col row] on a grid of 20 px cells, where the layout had it (Ctrl+Z takes that back). While ✥ is on, drag a node or box — a box by its header or an empty part, its contents along — and it snaps cell by cell inside what holds it; letting go writes its :pos, counted inside its box for a nested one. The first drag inside a box places all it holds where it is, in the same edit, and the box then fits what it holds. ✥ or Esc ends arranging. Boxes nobody arranged inside still lay out their insides; edges between elements placed by hand run level where their ends share rows, plumb where they share columns, else bend once at a right angle — round an element in the way when they can. While arranging, the end of an edge routed by hand (a small ring) drags along the sides of its node or box, on half cells: letting go writes the edge's :ends, and the edge keeps to it — drag ends apart where edges run along one another. auto drops every :pos and :ends, after asking.")
      (help-section
       "Theme"
       "The theme menu at the top picks your theme, one of the twelve built-ins, for every graph without :theme; it's kept in ~/.simpleviz, and default follows your system's light or dark. A graph file can set its own theme instead — :theme :nord, or overrides on one such as {:base :nord :accent \"#b58900\"} — which wins: the menu then shows it, marked (file), and you change it in the file.")]))
@@ -1266,31 +1266,90 @@
           (when (nil? (:edit-error @state)) (swap! state assoc :arrange true))))))
 
 (defn- auto-layout!
-  "Drop every :pos, after asking: the layout is automatic again."
+  "Drop every :pos and edge :ends, after asking: the layout is automatic
+  again."
   []
-  (when (js/confirm "Forget where you placed the nodes and boxes and lay the graph out automatically again?")
+  (when (js/confirm "Forget where you placed the nodes, boxes and edge ends and lay the graph out automatically again?")
     (let [g (:graph @state)
-          ops (into (vec (keep (fn [n] (when (some? (:pos n)) (editor/del-attr-op (editor/elk-target (str "n:" (:id n))) "pos")))
-                               (js/Object.values (:nodes g))))
-                    (keep (fn [b] (when (some? (:pos b)) (editor/del-attr-op (editor/elk-target (str "b:" (:name b))) "pos"))))
-                    (:boxes g))]
+          ops (-> (vec (keep (fn [n] (when (some? (:pos n)) (editor/del-attr-op (editor/elk-target (str "n:" (:id n))) "pos")))
+                             (js/Object.values (:nodes g))))
+                  (into (keep (fn [b] (when (some? (:pos b)) (editor/del-attr-op (editor/elk-target (str "b:" (:name b))) "pos"))))
+                        (:boxes g))
+                  (into (keep (fn [e] (when (some? (:ends (:attrs e)))
+                                        (editor/del-attr-op {:section "edges" :id (:nodes (:attrs e))} "ends"))))
+                        (:edges g)))]
       (swap! state assoc :arrange false)
       (post-edit! ops))))
 
+(defn- ends-op
+  "The op putting the end of file edge `e` on elk id `id` at `anchor`
+  ([side off]), its other end as it is: :ends holds one per end of the
+  edge's key, nil for one left free."
+  [e id anchor]
+  (let [names (:nodes (:attrs e))
+        now (fn [nm] (some (fn [[k v]] (when (= nm (.slice k 2)) v)) (js/Object.entries (or (:ends e) {}))))
+        text (fn [a] (if (nil? a) "nil" (str "[:" (first a) " " (second a) "]")))]
+    (editor/set-attr-op {:section "edges" :id names} "ends"
+                        (str "[" (.join (mapv (fn [nm] (text (if (= nm (.slice id 2)) anchor (now nm)))) names) " ") "]")
+                        false)))
+
+(defn- draggable-end
+  "{:edge :end :file-edge} of the edge end under graph point gx gy in
+  the placed layout, when it can be put on a side: an edge routed by
+  hand, one edge of the file (not several gathered by a collapsed box)
+  ending on that element itself. A selected edge goes first."
+  [st placed g gx gy]
+  (let [sel (:selected st)
+        hit (manual/end-at placed {:x gx :y gy} (when (= "edge" (:kind sel)) (:elk-id sel)))
+        shown (when hit (some #(when (= (:edge hit) (:id %)) %) (:edges g)))
+        fe (when hit (some #(when (= (:edge hit) (:id %)) %) (:edges (:graph st))))]
+    (when (and (some? fe) (some? shown) (not (> (or (:aggregated shown) 1) 1))
+               (some #(= (.slice (:end hit) 2) %) (:nodes (:attrs fe))))
+      (assoc hit :file-edge fe))))
+
+(defn- end-drag
+  "Dragging edge end `hit` (draggable-end) along the sides of its
+  element: the view shows it on the side nearest the pointer, and
+  letting go writes the edge's :ends."
+  [placed g entry {:keys [edge end file-edge]} gx gy]
+  (let [cur (atom nil)]
+    {:move (fn [dx dy]
+             (let [a (manual/end-anchor placed end {:x (+ gx dx) :y (+ gy dy)})]
+               (when (and (some? a) (not= a @cur))
+                 (reset! cur a)
+                 (let [g' (manual/with-end g edge end a)
+                       placed' (manual/place (:layout entry) g')]
+                   (swap! state assoc :placed placed'
+                          :scene (scene/build-scene {:layout placed' :graph g' :colors (:colors entry)
+                                                     :measure canvas/measure}))))))
+     :end (fn []
+            (cond (nil? @cur) nil
+                  (not (arranging? @state)) (show-saved-layout!)
+                  :else (-> (post-edit! [(ends-op file-edge end @cur)])
+                            (.then (fn [_] (when (some? (:edit-error @state)) (show-saved-layout!)))))))
+     :cancel show-saved-layout!}))
+
 (defn- arrange-drag
   "The canvas's drag hook: while arranging a hand-placed graph, a press
-  on a node or box — the innermost under the pointer, a node before a
-  box — drags it inside its container: the view shows it on the cell
-  under the pointer, and letting go writes that cell as its :pos. The
-  first drag inside a box laid out automatically writes, in the same
-  edit, the cells of what else it holds (manual/pins), so nothing jumps."
+  on the end of an edge routed by hand drags that end along the sides
+  of its element (end-drag). A press on a node or box — the innermost
+  under the pointer, a node before a box — drags it inside its
+  container: the view shows it on the cell under the pointer, and
+  letting go writes that cell as its :pos. The first drag inside a box
+  laid out automatically writes, in the same edit, the cells of what
+  else it holds (manual/pins), so nothing jumps."
   [gx gy]
   (let [st @state
         placed (:placed st)
-        entry (.get layout-cache (cache-key (:collapsed-boxes st)))]
-    (when (and (arranging? st) (some? placed) (some? entry))
+        entry (.get layout-cache (cache-key (:collapsed-boxes st)))
+        g0 (when (and (arranging? st) (some? placed) (some? entry))
+             (collapse-boxes (:graph st) (:collapsed-boxes st)))
+        hit (when (some? g0) (draggable-end st placed g0 gx gy))]
+    (cond
+      (some? hit) (end-drag placed g0 entry hit gx gy)
+      (some? g0)
       (when-let [id (manual/element-at placed {:x gx :y gy})]
-        (let [g (collapse-boxes (:graph st) (:collapsed-boxes st))
+        (let [g g0
               {:keys [origin at cell]} (manual/frame placed id)
               pinned (manual/pins placed g id)
               start cell
@@ -3880,12 +3939,15 @@
 (add-watch state :render (fn [_ _ _ _] (rerender!)))
 (canvas/setup-pan-zoom! (js/document.getElementById "canvas-wrap"))
 (canvas/set-drag-hook! (fn [gx gy] (or (rect-drag gx gy) (arrange-drag gx gy))))
-;; the grid's dots show while arranging
+;; the grid's dots show while arranging, and rings on the edge ends
+;; that can be dragged
 (add-watch state :arrange-grid
   (fn [_ _ old new]
     (let [on (arranging? new)]
       (when (not= (arranging? old) on)
-        (canvas/set-grid! (when on manual/GRID))))))
+        (canvas/set-grid! (when on manual/GRID)))
+      (when (or (not= (arranging? old) on) (and on (not (identical? (:placed old) (:placed new)))))
+        (canvas/set-handles! (when on (manual/end-points (:placed new))))))))
 (rerender!)
 ;; your theme must be in before the first graph paints
 ;; the server hears what to watch once the page knows what it shows:

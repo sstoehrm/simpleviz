@@ -1,7 +1,8 @@
 (ns simpleviz.manual-test
   (:require ["node:test" :refer [test]]
             ["node:assert/strict$default" :as assert]
-            [simpleviz.manual :refer [GRID manual? place snapshot element-at frame pins with-pos with-cells cell->xy xy->cell]]))
+            [simpleviz.manual :refer [GRID manual? place snapshot element-at frame pins with-pos with-cells cell->xy xy->cell
+                                       with-end end-at end-anchor]]))
 
 ;; a layered result: a and b at the top level, box x holding c; e0 a
 ;; self-loop on a, e1 from a into the box, e2 inside the box
@@ -379,3 +380,108 @@
     (let [g (with-cells (nested-graph {}) {"n:c" [1 2] "b:y" [3 4]})]
       (assert/deepEqual (get-in g [:nodes "c" :pos]) [1 2])
       (assert/deepEqual (get-in g [:boxes-by-name "y" :pos]) [3 4]))))
+
+;; ---- ends dragged along a side --------------------------------------------
+
+;; a, b and c in a row, 40×30 each, a ten cells left of b, b ten left of c
+(def row-layout
+  {:id "root"
+   :children [{:id "n:a" :x 0 :y 0 :width 40 :height 30}
+              {:id "n:b" :x 0 :y 0 :width 40 :height 30}
+              {:id "n:c" :x 0 :y 0 :width 40 :height 30}]
+   :edges [(e "ab" "n:a" "n:b") (e "bc" "n:b" "n:c") (e "ac" "n:a" "n:c")]
+   :width 500 :height 100})
+
+(defn- row-graph [ends]
+  {:nodes {"a" {:id "a" :pos [0 0]} "b" {:id "b" :pos [10 0]} "c" {:id "c" :pos [20 0]}}
+   :boxes [] :boxes-by-name {} :parent-of {}
+   :edges [{:id "ab"} {:id "bc"} {:id "ac" :ends ends}]})
+
+(defn- line [l id]
+  (let [[s] (:sections (edge l id))] (vec (concat [(:startPoint s)] (or (:bendPoints s) []) [(:endPoint s)]))))
+
+(test "edges in a row overlap; an end moved to the bottom takes the edge under the one in the way"
+  (fn []
+    ;; a at 40,40, b at 240,40, c at 440,40: a→c runs through b, along a→b and b→c
+    (assert/deepEqual (line (place row-layout (row-graph nil)) "ac") [{:x 80 :y 55} {:x 440 :y 55}])
+    ;; out of a's bottom 20 in: down, along under b, up into c's bottom
+    (assert/deepEqual (line (place row-layout (row-graph {"n:a" ["bottom" 20]})) "ac")
+                      [{:x 60 :y 70} {:x 60 :y 90} {:x 460 :y 90} {:x 460 :y 70}])))
+
+(test "a moved end of a level edge: the other end follows to keep it straight"
+  (fn []
+    ;; a at 40,40 (to 80,70); t 40×100 at 240,40: rows 40–70 shared
+    (let [l (pair-layout [(e "e" "n:a" "n:t")])
+          g (fn [ends] (assoc (pair-graph [0 0] [10 0]) :edges [{:id "e" :ends ends}]))]
+      (assert/deepEqual (line (place l (g {"n:a" ["right" 20]})) "e") [{:x 80 :y 60} {:x 240 :y 60}])
+      ;; t's end below a's rows: out of a's bottom, one bend, into t's side
+      (assert/deepEqual (line (place l (g {"n:t" ["left" 80]})) "e")
+                        [{:x 60 :y 70} {:x 60 :y 120} {:x 240 :y 120}])
+      ;; both ends moved, facing, not level: across the middle of the gap
+      (assert/deepEqual (line (place l (g {"n:a" ["right" 10] "n:t" ["left" 80]})) "e")
+                        [{:x 80 :y 50} {:x 160 :y 50} {:x 160 :y 120} {:x 240 :y 120}]))))
+
+(test "a moved end stays where it was put, even when its edge then crosses an element"
+  (fn []
+    ;; w at 240,40 sits on a→t's level line; a's end moved to its right side
+    (let [l (update (pair-layout [(e "e" "n:a" "n:t")]) :children conj {:id "n:w" :x 0 :y 0 :width 40 :height 30})
+          g (-> (pair-graph [0 0] [20 0]) (assoc-in [:nodes "w"] {:id "w" :pos [10 0]})
+                (assoc :edges [{:id "e" :ends {"n:a" ["right" 10]}}]))]
+      (assert/deepEqual (first (line (place l g) "e")) {:x 80 :y 50}))))
+
+(test "an end past the end of its side, the side having shrunk, sits near its end"
+  (fn []
+    (let [l (pair-layout [(e "e" "n:a" "n:t")])
+          g (assoc (pair-graph [0 0] [10 0]) :edges [{:id "e" :ends {"n:a" ["right" 500]}}])]
+      ;; a's right side is 30 long: 10 short of its end
+      (assert/deepEqual (first (line (place l g) "e")) {:x 80 :y 60}))))
+
+(test "an end naming neither end of its edge, or a self-loop's, changes nothing"
+  (fn []
+    (let [l (pair-layout [(e "e" "n:a" "n:t")])
+          plain (place l (pair-graph [0 0] [10 0]))
+          g (assoc (pair-graph [0 0] [10 0]) :edges [{:id "e" :ends {"n:c" ["right" 10]}}])]
+      (assert/deepEqual (line (place l g) "e") (line plain "e")))))
+
+(test "moving one end of parallel edges leaves the others where they were"
+  (fn []
+    (let [l (pair-layout [(e "e1" "n:a" "n:t") (e "e2" "n:t" "n:a")])
+          g (assoc (pair-graph [0 0] [10 0]) :edges [{:id "e1"} {:id "e2" :ends {"n:a" ["right" 15]}}])
+          p (place l g)]
+      (assert/deepEqual (ends p "e1") [{:x 80 :y 50} {:x 240 :y 50}])
+      (assert/deepEqual (ends p "e2") [{:x 240 :y 55} {:x 80 :y 55}]))))
+
+(test "an end on a box"
+  (fn []
+    ;; box x 100×80 at 240,140; a at 40,140 (to 80,170) shares its rows.
+    ;; x's end 60 down its left side, below a: out of a's bottom, one bend
+    (let [l (pair-layout [(e "e" "n:a" "b:x")])
+          g (assoc (pair-graph [0 5] [0 20]) :edges [{:id "e" :ends {"b:x" ["left" 60]}}])]
+      (assert/deepEqual (line (place l g) "e") [{:x 60 :y 170} {:x 60 :y 200} {:x 240 :y 200}]))))
+
+(test "with-end: an edge's end set, or back to automatic"
+  (fn []
+    (let [g (with-end (row-graph nil) "ac" "n:c" ["top" 10])]
+      (assert/deepEqual (:ends (last (:edges g))) {"n:c" ["top" 10]})
+      (assert/deepEqual (:ends (last (:edges (with-end g "ac" "n:c" nil)))) {}))))
+
+(test "end-at: the end of a routed edge under a point; on ends that coincide, the preferred edge"
+  (fn []
+    (let [p (place row-layout (row-graph nil))]
+      ;; a→b and a→c both leave a at 80,55
+      (assert/deepEqual (end-at p {:x 82 :y 54} "ab") {:edge "ab" :end "n:a"})
+      (assert/deepEqual (end-at p {:x 82 :y 54} "ac") {:edge "ac" :end "n:a"})
+      (assert/equal (:end (end-at p {:x 82 :y 54} nil)) "n:a")
+      (assert/deepEqual (end-at p {:x 437 :y 56} nil) {:edge "ac" :end "n:c"})
+      (assert/ok (nil? (end-at p {:x 160 :y 55} nil)) "the middle of an edge is no end")
+      ;; a self-loop or an edge left as laid out has no end to drag
+      (assert/ok (nil? (end-at (place layout graph) {:x 50 :y 40} nil))))))
+
+(test "end-anchor: the side of an element nearest a point, and how far along it, on the half grid"
+  (fn []
+    (let [p (place row-layout (row-graph nil))]
+      ;; a at 40,40, 40×30
+      (assert/deepEqual (end-anchor p "n:a" {:x 90 :y 52}) ["right" 10])
+      (assert/deepEqual (end-anchor p "n:a" {:x 63 :y 75}) ["bottom" 20])
+      (assert/deepEqual (end-anchor p "n:a" {:x 30 :y 41}) ["left" 10] "not into the corner")
+      (assert/deepEqual (end-anchor p "n:a" {:x 55 :y 10}) ["top" 20]))))

@@ -258,6 +258,21 @@
   (is (= "{:nodes {:a nil :b nil :c nil}\n :edges {[:a :c] {:direction :-> :name \"x\"}}}"
          (edit/retarget-edge tri-file {:edge ["a" "b"] :end "target" :to "c"}))))
 
+(deftest retarget-edge-frees-the-moved-end-it-put-on-a-side
+  (let [f "{:nodes {:a nil :b nil :c nil}\n :edges {[:a :b] {:ends [[:right 10] [:left 20]]}}}"]
+    (is (= "{:nodes {:a nil :b nil :c nil}\n :edges {[:a :c] {:ends [[:right 10] nil]}}}"
+           (edit/retarget-edge f {:edge ["a" "b"] :end "target" :to "c"})))
+    (is (= "{:nodes {:a nil :b nil :c nil}\n :edges {[:c :b] {:ends [nil [:left 20]]}}}"
+           (edit/retarget-edge f {:edge ["a" "b"] :end "source" :to "c"}))))
+  ;; a stray key that is no pair doesn't get in the way
+  (is (= "{:nodes {:a nil :b nil :c nil}\n :edges {:junk 1 [:a :c] {:ends [[:right 10] nil]}}}"
+         (edit/retarget-edge "{:nodes {:a nil :b nil :c nil}\n :edges {:junk 1 [:a :b] {:ends [[:right 10] [:left 20]]}}}"
+                             {:edge ["a" "b"] :end "target" :to "c"})))
+  ;; the only end put on a side goes, :ends with it
+  (is (= "{:nodes {:a nil :b nil :c nil}\n :edges {[:a :c] {:name \"x\"}}}"
+         (edit/retarget-edge "{:nodes {:a nil :b nil :c nil}\n :edges {[:a :b] {:name \"x\" :ends [nil [:left 20]]}}}"
+                             {:edge ["a" "b"] :end "target" :to "c"}))))
+
 (deftest retarget-edge-validates
   (is (thrown-with-msg? Exception #"unknown node or box \"ghost\""
         (edit/retarget-edge tri-file {:edge ["a" "b"] :end "source" :to "ghost"})))

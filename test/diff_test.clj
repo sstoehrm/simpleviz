@@ -200,3 +200,11 @@
 (deftest union-takes-the-new-sides-theme-name
   (is (= "nord" (:theme-name (u {:theme :dracula} {:theme :nord}))))
   (is (not (contains? (u {:theme :dracula} {:theme {:base :nord}}) :theme-name))))
+
+(deftest a-comparison-keeps-the-ends-put-on-a-side
+  ;; the new file's, so the compared graph is routed as the file is
+  (let [g (u {:nodes {:a {} :b {}} :edges {[:a :b] {}}}
+             {:nodes {:a {} :b {}} :edges {[:a :b] {:ends [[:bottom 20] nil]}}})
+        e (first (:edges g))]
+    (is (= {"n:a" ["bottom" 20]} (:ends e)))
+    (is (= "modified" (:diff e)))))

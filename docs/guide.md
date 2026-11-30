@@ -253,8 +253,23 @@ things yourself, press **✥** (top right):
   holds it until you drag it somewhere. Moving an element into or out of
   a box drops its `:pos` (it counted from the box it was in); wrapping
   one in a new box gives the box its cell.
-- **auto** (shown while arranging) drops every `:pos`, after asking: the
-  graph is laid out automatically again.
+- While ✥ is on, a small ring marks each end of an edge routed this way.
+  Drag one along the sides of its node or box — it snaps to half cells
+  and keeps off the corners — and letting go writes the edge's `:ends`:
+  `{[:a :c] {:ends [[:bottom 20] nil]}}` puts the end at `:a` on its
+  bottom side, 20 px from its left, and leaves the end at `:c` free.
+  `:ends` holds one entry per end of the edge's key, in its order,
+  whatever its `:direction`: `nil` or `[side offset]`, side `:top`,
+  `:right`, `:bottom` or `:left`, offset in px from the side's top or
+  left end. An edge keeps to an end put there even when that means a
+  detour, or running through an element; a free end takes the side and
+  spot that keep the edge straightest. Pull apart edges that run along
+  one another this way. Where ends coincide, a press takes the selected
+  edge, else the one drawn last. Changing an edge's source or target
+  (`c s`, `c t`, `n n e`) frees the end that moved; an offset past the
+  end of a side that has since shrunk sits near its end.
+- **auto** (shown while arranging) drops every `:pos` and `:ends`, after
+  asking: the graph is laid out automatically again.
 - Cells count from 0, up to 10000. A `:pos` that isn't two whole numbers,
   or one inside a box that has no `:pos` of its own, warns and is
   ignored. Moving an element is an edit like any other, so a comparison

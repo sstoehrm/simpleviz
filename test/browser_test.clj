@@ -974,6 +974,49 @@
                   "})()"))]
       (is (= {:moved [5 3] :c true :x true} r)))))
 
+(deftest manual-layout-drags-an-edge-end-along-a-side
+  ;; a, b and c in a row: a→c runs over b, its ends on a→b's and b→c's.
+  ;; With ✥ on, a press on the shared end at a takes the edge drawn last,
+  ;; a→c; dragged under a it writes :ends, and a→c then runs under b
+  (with-real-browser
+    (let [r (eval-on-served-page
+             path "g.edn" "{:nodes {:a {:pos [0 0]} :b {:pos [10 0]} :c {:pos [20 0]}}\n :edges {[:a :b] {} [:b :c] {} [:a :c] nil}}"
+             (str "(async () => {"
+                  " const sleep = ms => new Promise(res => setTimeout(res, ms));"
+                  " const until = async f => { for (let i = 0; i < 100; i++) { const v = await f(); if (v) return v; await sleep(100); } return null; };"
+                  " const app = await import('./js/simpleviz/app.mjs'), cv = await import('./js/simpleviz/canvas.mjs');"
+                  " const st = () => app.state.val;"
+                  " const source = async () => (await fetch('api/source')).text();"
+                  " await until(() => st().scene && st().placed && document.getElementById('arrange-btn'));"
+                  " document.getElementById('arrange-btn').click();"
+                  " await until(() => document.getElementById('arrange-btn').classList.contains('on'));"
+                  " const ac = () => st().graph.edges.find(e => e.attrs.nodes.join(' ') === 'a c');"
+                  " const line = () => st().placed.edges.find(e => e.id === ac().id).sections[0];"
+                  " const a = st().scene.items.find(i => i.id === 'n:a');"
+                  " const from = line().startPoint;"
+                  " const wrap = document.getElementById('canvas-wrap'), rect = wrap.getBoundingClientRect();"
+                  " const p = cv.to_screen(from.x, from.y), q = cv.to_screen(a.x + 23, a.y + a.h + 5);"
+                  " const ev = (type, x, y) => wrap.dispatchEvent(new PointerEvent(type, {clientX: rect.left + x, clientY: rect.top + y, bubbles: true, pointerId: 7}));"
+                  " ev('pointerdown', p.x, p.y); ev('pointermove', (p.x + q.x) / 2, (p.y + q.y) / 2); ev('pointermove', q.x, q.y); ev('pointerup', q.x, q.y);"
+                  " const s = await until(async () => { const s = await source(); return s.includes(':ends') && s; });"
+                  " await until(() => ac().ends && ac().ends['n:a']);"
+                  " const l = await until(() => line().startPoint.y === a.y + a.h && line());"
+                  ;; a ring on each end of the three edges, the moved one too
+                  " const rings = (cv.handles.val || []).length;"
+                  " const ringed = (cv.handles.val || []).some(h => h.x === l.startPoint.x && h.y === l.startPoint.y);"
+                  ;; auto forgets the ends along with the cells
+                  " window.confirm = () => true;"
+                  " document.getElementById('auto-btn').click();"
+                  " const s2 = await until(async () => { const s = await source(); return !s.includes(':pos') && s; });"
+                  " return {source: s, starts: from.y === a.y + a.h / 2,"
+                  "         under: !!l && l.bendPoints.length === 2 && l.bendPoints.every(b => b.y > a.y + a.h),"
+                  "         rings, ringed, auto: s2};"
+                  "})()"))]
+      (is (= {:source "{:nodes {:a {:pos [0 0]} :b {:pos [10 0]} :c {:pos [20 0]}}\n :edges {[:a :b] {} [:b :c] {} [:a :c] {:ends [[:bottom 20] nil]}}}"
+              :starts true :under true :rings 6 :ringed true
+              :auto "{:nodes {:a {} :b {} :c {}}\n :edges {[:a :b] {} [:b :c] {} [:a :c] {}}}"}
+             r)))))
+
 (deftest select-mode-copies-cuts-and-pastes
   ;; s s and a click select, y y copies, p p pastes with a -1; s r spans a
   ;; rectangle; s a then x x cuts everything, and p p brings it back.

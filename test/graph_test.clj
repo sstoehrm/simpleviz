@@ -476,6 +476,34 @@
              "node \"e\": :pos inside box \"y\" needs \"y\" placed by a :pos too, ignored"}
            (set (:warnings g))))))
 
+(deftest ends-put-an-edge-s-ends-on-a-side-by-element
+  ;; in the order of the edge's key, whatever its direction
+  (let [g (graph/normalize {:nodes {:a {} :b {}}
+                            :boxes {:x {}}
+                            :edges {[:a :b] {:direction :<- :ends [[:right 10] nil]}
+                                    [:b :x] {:ends [nil ["top" 25.5]]}
+                                    [:a :x] {:ends [nil nil]}}})
+        by-key (fn [k] (first (filter #(= (mapv name k) (:nodes (:attrs %))) (:edges g))))]
+    (is (empty? (:warnings g)))
+    (is (= {"n:a" ["right" 10]} (:ends (by-key [:a :b]))))
+    (is (= {"b:x" ["top" 25.5]} (:ends (by-key [:b :x]))))
+    (is (= {} (:ends (by-key [:a :x]))))))
+
+(deftest ends-warn-when-malformed
+  (let [g (graph/normalize {:nodes {:a {} :b {} :c {} :d {} :e {}}
+                            :edges {[:a :b] {:ends [[:middle 10] nil]}
+                                    [:a :c] {:ends [[:right -5] nil]}
+                                    [:a :d] {:ends "x"}
+                                    [:b :c] {:ends [[:right 10]]}
+                                    [:b :d] {:ends [[5 10] nil]}
+                                    [:c :d] {:ends [[:top ##NaN] nil]}
+                                    [:c :e] {:ends [nil [:top ##Inf]]}}})
+        msg (fn [a b] (str "edge [" a " " b "]: :ends must be [end end], each nil or [side offset] — "
+                           "side :top, :right, :bottom or :left, offset a number from 0 to 100000 — ignored"))]
+    (is (every? #(= {} (:ends %)) (:edges g)))
+    (is (= #{(msg "a" "b") (msg "a" "c") (msg "a" "d") (msg "b" "c") (msg "b" "d") (msg "c" "d") (msg "c" "e")}
+           (set (:warnings g))))))
+
 (deftest highlight-takes-true-or-false
   (let [g (graph/normalize {:nodes {:a {:highlight true} :b {:highlight false} :c {:highlight "yes"}}
                             :edges {[:a :b] {:highlight 1}}

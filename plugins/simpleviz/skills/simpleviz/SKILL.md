@@ -165,6 +165,11 @@ Attributes simpleviz reads:
   when someone drags; don't invent coordinates unless asked to keep a
   given arrangement. A nested `:pos` whose box has none warns and is
   ignored.
+- `:ends [end end]` on an edge, in a file laid out by hand, puts its ends
+  on a side: one entry per end of the edge's key, in its order — `nil`
+  (free) or `[side offset]`, side `:top` `:right` `:bottom` `:left`, offset
+  px from the side's top or left end. The page writes it when someone
+  drags an edge's end; like `:pos`, don't invent it.
 
 - `:highlight true` on a node, box or edge draws a thin ring in the theme's
   accent color, to point at it (false or absent: none; other values

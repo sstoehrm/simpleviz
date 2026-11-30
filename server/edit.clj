@@ -213,8 +213,19 @@
     (when (contains? (edge-pairs data) (set new-pair))
       (fail! (str "edge [" (first new-pair) " " (second new-pair) "] already exists")))
     (let [sect (or (sect-val (zroot text) :edges) (unknown! :edges edge))
-          k (or (find-key sect (edge-key-pred edge)) (unknown! :edges edge))]
-      (z/root-string (z/replace k (mapv ident-node new-pair))))))
+          k (or (find-key sect (edge-key-pred edge)) (unknown! :edges edge))
+          t (z/root-string (z/replace k (mapv ident-node new-pair)))
+          ;; the end put on a side of what the edge left
+          ends (let [v (some (fn [[k v]] (when ((edge-key-pred edge) k) v)) (:edges data))]
+                 (when (map? v) (:ends v)))
+          i (if (= end "source") 0 1)]
+      (if (and (vector? ends) (= 2 (count ends)) (some? (nth ends i)))
+        (let [ends' (assoc ends i nil)
+              tgt {:section :edges :id (mapv str new-pair) :attr :ends}]
+          (if (every? nil? ends')
+            (del-attr t tgt)
+            (set-attr t (assoc tgt :value (pr-str ends') :fallback false))))
+        t))))
 
 (defn set-direction [text {:keys [edge direction]}]
   (set-attr text {:section :edges :id edge :attr :direction

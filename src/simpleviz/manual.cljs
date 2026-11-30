@@ -201,31 +201,157 @@
        (>= (+ (:x r) (:width r)) (+ (:x q) (:width q)))
        (>= (+ (:y r) (:height r)) (+ (:y q) (:height q)))))
 
+;; ---- an end put somewhere along a side ---------------------------------------
+
+(def ^:private SIDES ["top" "right" "bottom" "left"])
+
+(defn- side-len [r side] (if (or (= side "top") (= side "bottom")) (:width r) (:height r)))
+
+(defn- clamp-off
+  "Offset `off` along a side `len` long, kept off its corners: at least
+  half a cell from each end, or in the middle of a shorter side."
+  [len off]
+  (let [m (min (/ GRID 2) (/ len 2))]
+    (max m (min (- len m) off))))
+
+(defn- port
+  "The end at [side off] of rect r — off px along the side from its top
+  or left end: its point :p, and the way it leaves, along :axis, :sign 1
+  or -1."
+  [r [side off]]
+  (let [o (clamp-off (side-len r side) off)]
+    (case side
+      "top" {:p {:x (+ (:x r) o) :y (:y r)} :axis "y" :sign -1}
+      "bottom" {:p {:x (+ (:x r) o) :y (end r "y")} :axis "y" :sign 1}
+      "left" {:p {:x (:x r) :y (+ (:y r) o)} :axis "x" :sign -1}
+      {:p {:x (end r "x") :y (+ (:y r) o)} :axis "x" :sign 1})))
+
+(defn- ahead?
+  "Does point q lie beyond port pt's point, the way it leaves?"
+  [pt q]
+  (pos? (* (:sign pt) (- (get q (:axis pt)) (get (:p pt) (:axis pt))))))
+
+(defn- joins
+  "The line from port ps to port pt with no more than two bends, leaving
+  and entering the way they face: straight, or across the middle of the
+  gap, between ports facing one another; one bend between ports at a
+  right angle. nil when they face otherwise."
+  [ps pt]
+  (let [a (:p ps) b (:p pt) u (:axis ps)]
+    (if (= u (:axis pt))
+      (when (and (ahead? ps b) (ahead? pt a))
+        (let [o (OTHER u)]
+          (if (= (get a o) (get b o))
+            [a b]
+            (let [m (/ (+ (get a u) (get b u)) 2)]
+              [a {u m o (get a o)} {u m o (get b o)} b]))))
+      (let [c {u (get b u) (:axis pt) (get a (:axis pt))}]
+        (when (and (ahead? ps c) (ahead? pt c)) [a c b])))))
+
+(defn- out-by
+  "The point `d` px out from port pt's point, the way it leaves."
+  [pt d]
+  (assoc (:p pt) (:axis pt) (+ (get (:p pt) (:axis pt)) (* (:sign pt) d))))
+
+(defn- simplified
+  "Points `pts` without repeats and without the middle of a straight run."
+  [pts]
+  (let [pts (reduce (fn [out q] (if (= q (peek out)) out (conj out q))) [] pts)]
+    (if (< (count pts) 3)
+      pts
+      (conj (into [(first pts)]
+                  (keep (fn [[p q r]]
+                          (when-not (or (= (:x p) (:x q) (:x r)) (= (:y p) (:y q) (:y r))) q))
+                        (map vector pts (rest pts) (rest (rest pts)))))
+            (last pts)))))
+
+(defn- detours
+  "Lines from port ps to port pt that step a cell out of each first and
+  join the two steps with one bend, either way round."
+  [ps pt]
+  (let [a' (out-by ps GRID) b' (out-by pt GRID)]
+    (map (fn [c] (simplified [(:p ps) a' c b' (:p pt)]))
+         [{:x (:x b') :y (:y a')} {:x (:x a') :y (:y b')}])))
+
+(defn- free-ports
+  "The ports a free end on rect r may take, toward the other end's port
+  q: on each side at fraction f, and on a side q faces the way of where
+  a straight line from q meets it."
+  [r f q]
+  (mapcat (fn [side]
+            (let [len (side-len r side)
+                  s-axis (if (or (= side "top") (= side "bottom")) "y" "x")
+                  along (OTHER s-axis)
+                  o (- (get (:p q) along) (get r along))
+                  straight (when (and (= s-axis (:axis q)) (= o (clamp-off len o))) o)]
+              (map #(port r [side %]) (distinct (keep identity [straight (* f len)])))))
+          SIDES))
+
+(defn- path-length [pts]
+  (reduce + (map (fn [[p q]] (+ (js/Math.abs (- (:x q) (:x p))) (js/Math.abs (- (:y q) (:y p)))))
+                 (legs pts))))
+
+(defn- fixed-route
+  "The line from rect s to rect t with an end put on a side — `es` on s,
+  `et` on t, one may be nil and is then free: of the lines from those
+  ends running through none of `blockers`, the one with the fewest
+  bends, then the shortest; when every line runs through one, the same
+  among all."
+  [s t es et f blockers]
+  (let [fs (when (some? es) (port s es))
+        ft (when (some? et) (port t et))
+        pairs (cond (and fs ft) [[fs ft]]
+                    fs (map (fn [p] [fs p]) (free-ports t f fs))
+                    :else (map (fn [p] [p ft]) (free-ports s f ft)))
+        lines (mapcat (fn [[ps pt]] (if-let [j (joins ps pt)] [j] (detours ps pt))) pairs)
+        blocked? (fn [pts] (let [ls (vec (legs pts))]
+                             (boolean (some (fn [r] (some #(crosses? % r) ls)) blockers))))
+        score (fn [pts] [(if (blocked? pts) 1 0) (- (count pts) 2) (path-length pts)])
+        better? (fn [[a1 a2 a3] [b1 b2 b3]]
+                  (or (< a1 b1) (and (= a1 b1) (or (< a2 b2) (and (= a2 b2) (< a3 b3))))))]
+    (:pts (reduce (fn [best pts]
+                    (let [sc (score pts)]
+                      (if (or (nil? best) (better? sc (:score best))) {:pts pts :score sc} best)))
+                  nil lines))))
+
 (defn- route-edge
   "Edge e from rect s to rect t: level through the rows they share, else
   plumb through the columns they share, else bent once at a right angle
   — leaving s along the longer way to t first — else straight border to
   border. The first of these that runs through none of `obstacles` (but
   s, t and the boxes holding them) wins, else the first. The `n` edges
-  between the same two share the range evenly, e the `i`th."
-  [e s t i n obstacles]
+  between the same two share the range evenly, e the `i`th. An end put
+  on a side — `es` on s, `et` on t, [side off] — stays there: see
+  fixed-route, which s and t block too."
+  [e s t i n obstacles es et]
   (let [f (/ (inc i) (inc n))
         wide (>= (js/Math.abs (- (:x (center t)) (:x (center s))))
                  (js/Math.abs (- (:y (center t)) (:y (center s)))))
-        routes (keep identity [(some (fn [axis] (when-let [[lo hi] (shared s t axis)]
-                                                  (facing-ends s t axis (+ lo (* f (- hi lo))))))
-                                     ["y" "x"])
-                               (elbow s t (not wide) f)
-                               (elbow s t wide f)])
         ;; s, t and the boxes holding them: every rect holds itself
-        in-way (fn [r] (not (or (holds? r s) (holds? r t))))
-        clear? (fn [pts]
-                 (let [ls (vec (legs pts))]
-                   (not (some (fn [r] (and (in-way r) (some #(crosses? % r) ls)))
-                              obstacles))))]
-    (line-edge e (or (first (filter clear? routes))
-                     (first routes)
-                     [(border-point s (center t)) (border-point t (center s))]))))
+        in-way (fn [r] (not (or (holds? r s) (holds? r t))))]
+    (if (or (some? es) (some? et))
+      (line-edge e (fixed-route s t es et f (concat [s t] (filter in-way obstacles))))
+      (let [routes (keep identity [(some (fn [axis] (when-let [[lo hi] (shared s t axis)]
+                                                      (facing-ends s t axis (+ lo (* f (- hi lo))))))
+                                         ["y" "x"])
+                                   (elbow s t (not wide) f)
+                                   (elbow s t wide f)])
+            clear? (fn [pts]
+                     (let [ls (vec (legs pts))]
+                       (not (some (fn [r] (and (in-way r) (some #(crosses? % r) ls)))
+                                  obstacles))))]
+        (line-edge e (or (first (filter clear? routes))
+                         (first routes)
+                         [(border-point s (center t)) (border-point t (center s))]))))))
+
+(defn end-points
+  "[{:x :y}]: the ends of the edges of placed `layout` routed by hand —
+  those a drag can put along a side."
+  [layout]
+  (vec (mapcat (fn [e]
+                 (when-let [sec (first (:sections e))]
+                   (when (:routed e) [(:startPoint sec) (:endPoint sec)])))
+               (or (:edges layout) []))))
 
 (defn- abs-rects
   "{elk-id {:x :y :width :height}} of every node and box, in root
@@ -313,7 +439,8 @@
   without one, in a container placed by hand, in a row under the rest.
   An edge whose ends kept their places relative to one another moves
   along (a self-loop, an edge inside a box laid out as before); every
-  other edge in a container placed by hand is routed by route-edge."
+  other edge in a container placed by hand is routed by route-edge, its
+  ends put on a side kept (g's edges' :ends), and marked :routed."
   [layout g]
   (let [manual (js/Set.)
         kids (mapv #(place-box g % manual) (or (:children layout) []))
@@ -347,6 +474,8 @@
         pair (fn [e] (let [s (first (:sources e)) t (first (:targets e))]
                        (js/JSON.stringify (if (< s t) [s t] [t s]))))
         routed? (fn [e] (.has manual (container e)))
+        ;; the ends put on a side, by edge id: {elk-id [side off]}
+        ends-of (into {} (map (fn [e] [(:id e) (:ends e)]) (or (:edges g) [])))
         totals (frequencies (map pair (filter routed? (or (:edges layout) []))))
         seen (js/Map.)
         edges (mapv (fn [e]
@@ -367,8 +496,9 @@
                                 st (top-id po s) tt (top-id po t)]
                             (.set seen kp (inc i))
                             (assoc (route-edge e (.get rects s) (.get rects t) i (get totals kp)
-                                               (concat tops (.get inside st) (when (not= st tt) (.get inside tt))))
-                                   :container "root")))))
+                                               (concat tops (.get inside st) (when (not= st tt) (.get inside tt)))
+                                               (get (get ends-of (:id e)) s) (get (get ends-of (:id e)) t))
+                                   :container "root" :routed true)))))
                     (or (:edges layout) []))
         root-edges (filter #(= "root" (container %)) edges)]
     (assoc placed
@@ -440,3 +570,60 @@
                   (assoc out next-id (:cell (frame layout next-id)))
                   :else out)))
             {} chain)))
+
+;; ---- dragging an edge's end -------------------------------------------------
+
+(defn with-end
+  "Graph g with edge `edge-id`'s end at elk id `id` put at `anchor`
+  ([side off]), or free again for nil — a drag's preview."
+  [g edge-id id anchor]
+  (assoc g :edges (mapv (fn [e]
+                          (if (= edge-id (:id e))
+                            (let [ends (or (:ends e) {})]
+                              (assoc e :ends (if (some? anchor) (assoc ends id anchor) (dissoc ends id))))
+                            e))
+                        (or (:edges g) []))))
+
+;; how near, in px, a press must come to an edge's end to take it
+(def ^:private END-REACH 8)
+
+(defn end-at
+  "{:edge :end} — the edge of placed `layout` routed by hand whose end is
+  under point p, and the elk id of the element that end is on; on ends
+  that coincide, edge `prefer` (an id, may be nil), else the one drawn
+  last. nil when none."
+  [layout p prefer]
+  (let [near? (fn [q] (and (<= (js/Math.abs (- (:x q) (:x p))) END-REACH)
+                           (<= (js/Math.abs (- (:y q) (:y p))) END-REACH)))
+        hits (mapcat (fn [e]
+                       (when-let [sec (first (:sections e))]
+                         (when (:routed e)
+                           (keep identity [(when (near? (:startPoint sec)) {:edge (:id e) :end (first (:sources e))})
+                                           (when (near? (:endPoint sec)) {:edge (:id e) :end (first (:targets e))})]))))
+                     (or (:edges layout) []))]
+    (or (first (filter #(= prefer (:edge %)) hits)) (last hits))))
+
+(defn- abs-rect
+  "Elk id `id`'s rect in placed `layout`, in root coordinates, or nil."
+  [layout id]
+  (when-let [[c _ po] (locate layout id)]
+    {:x (+ (:x po) (:x c)) :y (+ (:y po) (:y c)) :width (:width c) :height (:height c)}))
+
+(defn end-anchor
+  "[side off]: where on elk id `id` of placed `layout` an end dragged to
+  point p goes — the side nearest p, as far along it as p, on half
+  cells and off its corners. nil when `id` isn't in the layout."
+  [layout id p]
+  (when-let [r (abs-rect layout id)]
+    (let [x1 (end r "x") y1 (end r "y")
+          cx (max (:x r) (min x1 (:x p)))
+          cy (max (:y r) (min y1 (:y p)))
+          dist {"top" (js/Math.hypot (- (:x p) cx) (- (:y p) (:y r)))
+                "bottom" (js/Math.hypot (- (:x p) cx) (- (:y p) y1))
+                "left" (js/Math.hypot (- (:x p) (:x r)) (- (:y p) cy))
+                "right" (js/Math.hypot (- (:x p) x1) (- (:y p) cy))}
+          side (reduce (fn [a b] (if (< (get dist b) (get dist a)) b a)) SIDES)
+          len (side-len r side)
+          off (if (or (= side "top") (= side "bottom")) (- cx (:x r)) (- cy (:y r)))
+          step (/ GRID 2)]
+      [side (clamp-off len (* step (js/Math.round (/ off step))))])))

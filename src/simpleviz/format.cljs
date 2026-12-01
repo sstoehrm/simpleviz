@@ -37,10 +37,11 @@
     :else (str v)))
 
 ;; attrs already represented visually (endpoints/arrow on the canvas,
-;; membership by containment, a hand-placed element's :pos by where it
-;; is) stay out of the inspector and the tooltip
+;; membership by containment, a hand-placed element's :pos and an
+;; edge's :ends by where they are) stay out of the inspector and the
+;; tooltip
 (def ^:private hidden-attrs
-  {"edge" #{"nodes" "direction"}
+  {"edge" #{"nodes" "direction" "ends"}
    "node" #{"pos"}
    "box" #{"components" "pos"}})
 

@@ -1,7 +1,7 @@
 (ns simpleviz.format-test
   (:require ["node:test" :refer [test]]
             ["node:assert/strict$default" :as assert]
-            [simpleviz.format :refer [value->hiccup tab-title]]))
+            [simpleviz.format :refer [value->hiccup tab-title visible-attrs]]))
 
 (test "strings and scalars render plain"
   (fn []
@@ -52,3 +52,11 @@
 (test "tab-title falls back to the app name when file is missing"
   (fn []
     (assert/equal (tab-title {:nodes {}}) "simpleviz")))
+
+(test "an edge's :ends stays out of the inspector and the tooltip"
+  (fn []
+    ;; where the ends sit shows on the canvas, like :pos on a node
+    (assert/deepEqual (visible-attrs {:kind "edge"
+                                      :attrs {:nodes ["a" "c"] :direction "->"
+                                              :ends [["bottom" 20] nil] :name "calls"}})
+                      [["name" "calls"]])))

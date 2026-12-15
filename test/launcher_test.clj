@@ -202,7 +202,7 @@
 
 (defn- update-ai!
   "Run `update` + `args` with VERSION already the latest release, and stub
-  agent CLIs (`tools`: \"claude\"/\"codex\"/\"grok\") on a PATH without
+  agent CLIs (`tools`: \"claude\"/\"codex\"/\"grok\"/\"agy\") on a PATH without
   the real ones; `installed` names the tools that already have the
   marketplace and the plugin, `failing` those whose every write fails.
   {:exit :err :out :calls [\"claude plugin ...\" ...]}."
@@ -239,7 +239,7 @@
       (finally (fs/delete-tree tmp)))))
 
 (deftest update-ai-installs-the-plugins-where-they-are-missing
-  (let [{:keys [exit err out calls]} (update-ai! ["+ai"] :tools ["claude" "codex" "grok"])]
+  (let [{:keys [exit err out calls]} (update-ai! ["+ai"] :tools ["claude" "codex" "grok" "agy"])]
     (is (= 0 exit) err)
     (is (str/includes? out "already up to date") "simpleviz itself first")
     (is (= ["claude plugin marketplace add sstoehrm/simpleviz"
@@ -247,11 +247,12 @@
             "codex plugin marketplace add sstoehrm/simpleviz"
             "codex plugin add simpleviz@simpleviz"
             "grok plugin marketplace add sstoehrm/simpleviz"
-            "grok plugin install simpleviz@simpleviz --trust"]
+            "grok plugin install simpleviz@simpleviz --trust"
+            "agy plugin install https://github.com/sstoehrm/simpleviz/tree/main/plugins/simpleviz"]
            calls))))
 
 (deftest update-ai-updates-the-plugins-that-are-there
-  (let [{:keys [exit err calls]} (update-ai! ["+ai"] :tools ["claude" "codex" "grok"]
+  (let [{:keys [exit err calls]} (update-ai! ["+ai"] :tools ["claude" "codex" "grok" "agy"]
                                              :installed #{"claude" "codex" "grok"})]
     (is (= 0 exit) err)
     (is (= ["claude plugin marketplace update simpleviz"
@@ -259,7 +260,9 @@
             "codex plugin marketplace upgrade simpleviz"
             "codex plugin add simpleviz@simpleviz"
             "grok plugin marketplace update simpleviz"
-            "grok plugin update simpleviz"]
+            "grok plugin update simpleviz"
+            ;; agy has no update: install replaces the copy that's there
+            "agy plugin install https://github.com/sstoehrm/simpleviz/tree/main/plugins/simpleviz"]
            calls))))
 
 (deftest update-ai-takes-the-tools-on-the-path
@@ -271,9 +274,13 @@
     (is (= 0 exit))
     (is (= ["grok plugin marketplace add sstoehrm/simpleviz" "grok plugin install simpleviz@simpleviz --trust"]
            calls)))
+  (let [{:keys [exit calls]} (update-ai! ["+ai"] :tools ["agy"])]
+    (is (= 0 exit))
+    (is (= ["agy plugin install https://github.com/sstoehrm/simpleviz/tree/main/plugins/simpleviz"]
+           calls)))
   (let [{:keys [exit err]} (update-ai! ["+ai"])]
     (is (= 1 exit))
-    (is (str/includes? err "none of claude, codex and grok is on the PATH"))))
+    (is (str/includes? err "none of claude, codex, grok and agy is on the PATH"))))
 
 (deftest update-ai-goes-on-past-a-failing-tool-and-says-so
   (let [{:keys [exit err calls]} (update-ai! ["+ai"] :tools ["claude" "codex"] :failing #{"claude"})]
@@ -282,7 +289,10 @@
     (is (= ["claude plugin marketplace add sstoehrm/simpleviz"
             "codex plugin marketplace add sstoehrm/simpleviz"
             "codex plugin add simpleviz@simpleviz"]
-           calls))))
+           calls)))
+  (let [{:keys [exit err]} (update-ai! ["+ai"] :tools ["agy"] :failing #{"agy"})]
+    (is (= 1 exit))
+    (is (str/includes? err "the Antigravity plugin failed"))))
 
 (deftest update-without-ai-leaves-the-plugins-alone
   (let [{:keys [exit calls]} (update-ai! [] :tools ["claude" "codex"])]

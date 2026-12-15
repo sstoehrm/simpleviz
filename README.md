@@ -74,9 +74,9 @@ Linux, with [babashka](https://babashka.org/) 1.13.226 or newer, curl and tar:
 
 This installs into `~/.simpleviz` and puts a launcher in `~/.local/bin`.
 `simpleviz update` fetches the latest release; `simpleviz update +ai` also
-installs or updates the Claude Code, Codex and Grok plugins, for whichever
-of `claude`, `codex` and `grok` is on your PATH. Their skill teaches the
-agent the file formats and the CLI.
+installs or updates the Claude Code, Codex, Grok and Antigravity plugins,
+for whichever of `claude`, `codex`, `grok` and `agy` is on your PATH. Their
+skill teaches the agent the file formats and the CLI.
 
 With [bbin](https://github.com/babashka/bbin) (tested on Linux), the same
 command installs and updates the release jar:

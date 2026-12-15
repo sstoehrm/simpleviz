@@ -855,12 +855,12 @@ asking.
 ## Updating the agent plugins
 
 `simpleviz update +ai` updates simpleviz, then the plugin of each agent
-CLI on your PATH, `claude`, `codex` and `grok`: it adds the marketplace
-and installs the plugin where they're missing, and updates them where
-they're there. A tool that fails doesn't stop the others; the command
-then exits 1. Restart Claude Code to load the new plugin. The launcher of
-v0.35.0 and older ignores `+ai`: run `simpleviz update` once, then
-`simpleviz update +ai`.
+CLI on your PATH, `claude`, `codex`, `grok` and `agy` (Antigravity): it
+installs the plugin (and adds the marketplace, which `agy` doesn't need)
+where it's missing, and updates it where it's there. A tool that fails
+doesn't stop the others; the command then exits 1. Restart Claude Code to
+load the new plugin. The launcher of v0.35.0 and older ignores `+ai`: run
+`simpleviz update` once, then `simpleviz update +ai`.
 
 Claude Code updates marketplace plugins in the background. To update by hand,
 say right after a release:
@@ -878,3 +878,8 @@ Grok: refresh the marketplace, then update the plugin:
 
     grok plugin marketplace update
     grok plugin update simpleviz
+
+Antigravity: install the plugin from its folder on GitHub; installing again
+replaces the copy that's there:
+
+    agy plugin install https://github.com/sstoehrm/simpleviz/tree/main/plugins/simpleviz

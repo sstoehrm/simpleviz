@@ -223,6 +223,13 @@ grok_plugin() {
   fi
 }
 
+# no marketplace step: agy installs from the repository's folder, and
+# installing again replaces the copy that's there
+agy_plugin() {
+  echo "Antigravity: simpleviz plugin"
+  agy plugin install https://github.com/sstoehrm/simpleviz/tree/main/plugins/simpleviz || return 1
+}
+
 ai_plugins() {
   local found=0 failed=0
   if command -v claude >/dev/null 2>&1; then
@@ -237,7 +244,11 @@ ai_plugins() {
     found=1
     grok_plugin || { failed=1; echo "simpleviz: the Grok plugin failed — see above" >&2; }
   fi
-  [ "$found" -eq 1 ] || die "+ai: none of claude, codex and grok is on the PATH"
+  if command -v agy >/dev/null 2>&1; then
+    found=1
+    agy_plugin || { failed=1; echo "simpleviz: the Antigravity plugin failed — see above" >&2; }
+  fi
+  [ "$found" -eq 1 ] || die "+ai: none of claude, codex, grok and agy is on the PATH"
   [ "$failed" -eq 0 ] || exit 1
 }
 
@@ -246,7 +257,7 @@ update() {
   for arg in "$@"; do
     case "$arg" in
       +ai) ai=1 ;;
-      *) die "update takes only +ai (the Claude Code, Codex and Grok plugins too), not: $arg" ;;
+      *) die "update takes only +ai (the Claude Code, Codex, Grok and Antigravity plugins too), not: $arg" ;;
     esac
   done
   latest=$(curl --proto '=https' --proto-redir '=https' -fsSL "$API_URL" | grep -m1 '"tag_name"' \

@@ -102,3 +102,17 @@
    "SKILL.md"
    (fenced-block-after (slurp "plugins/simpleviz/skills/simpleviz/SKILL.md")
                        "## Data format (canonical map forms)")))
+
+(deftest the-skill-fits-what-antigravity-loads
+  ;; agy loads the first 24000 bytes of a SKILL.md's body and silently
+  ;; drops the rest; move a section to reference/ when this fails
+  (let [[_ _ body] (str/split (slurp "plugins/simpleviz/skills/simpleviz/SKILL.md") #"(?m)^---\n" 3)
+        size (count (.getBytes ^String body "UTF-8"))]
+    (is (<= size 24000) (str "the body is " size " bytes"))))
+
+(deftest the-skill-links-every-reference-file
+  (let [dir "plugins/simpleviz/skills/simpleviz/"
+        linked (set (map second (re-seq #"\]\((reference/[^)#]+)\)" (slurp (str dir "SKILL.md")))))
+        there (set (map (fn [f] (str "reference/" (.getName ^java.io.File f)))
+                        (.listFiles (io/file dir "reference"))))]
+    (is (= there linked))))

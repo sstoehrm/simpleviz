@@ -32,8 +32,8 @@ sent to.
 ## The agent plugin
 
 The plugin is instructions for an AI assistant (Claude Code, Codex,
-Grok). It sends nothing itself, but the assistant you use reads your
-files and prompts under its own provider's privacy policy.
+Grok, Antigravity). It sends nothing itself, but the assistant you use
+reads your files and prompts under its own provider's privacy policy.
 
 Questions: open an issue on
 [GitHub](https://github.com/sstoehrm/simpleviz/issues).

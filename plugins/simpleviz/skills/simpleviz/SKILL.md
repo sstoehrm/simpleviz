@@ -49,6 +49,11 @@ Reference files, read only when needed:
 - [reference/page.md](reference/page.md): the page in the browser
   (inspector, toolbar, keyboard chords, compare legend, export menu). Read
   it when the user asks how to do something in the page.
+- [reference/quizzes.md](reference/quizzes.md): quiz and poll slides and
+  their answers file. Read it before writing a question or reading answers.
+- [reference/tables.md](reference/tables.md): tables that calculate and
+  charts (formulas, formatting, data files, the chart map). Read it before
+  writing or changing either.
 
 ## Writing a graph or md file
 
@@ -266,144 +271,25 @@ the platform team
 
 ## Quizzes
 
-A slide whose first line is `?? name` (a name such as `cache-policy`)
-asks a question; `simpleviz demo` brings `quiz.md` with every kind.
-
-```markdown
----
-> [the architecture](arch.edn)
-??? storage
-# Where should session state live?
-
-- [ ] In each node's memory
-  Gone on restart, and the other nodes never see it.
-- [x] In Redis, shared by all nodes
-  Right: every node reads the same session.
----
-?? mood
-# How clear was the walkthrough?
-
-- [ ] Clear
-- [ ] Some gaps
-- [ ] Lost me
-```
-
-- The task list is the 2 to 4 choices: `- [x]` a right one, `- [ ]` the
-  others; no `[x]` at all makes it a poll. Lines indented two or more
-  spaces under a choice explain it. The slide's other text shows above
-  the choices.
-- `?? name` takes a click any time, and a new click changes the answer.
-  `??? name` waits for Submit before the deck goes on, then locks the
-  answer, marks the right choice and shows the explanation of the
-  picked one only — put what everyone should read in the slide text.
-- `>` and `??` may share a slide's first lines, in either order.
-- Answers land in `talk.answers.edn` beside `talk.md` as
-  `{"name" {:answer "choice text" :num 0-based-index}}`: one answer per
-  question, the last one given — the presenter's click (say, the room's
-  vote), not one per person. Read it to react, e.g. append the next
-  slide. Presenting again starts from that file; delete it to ask again.
-- Without a name or with the wrong number of choices the slide says so
-  and shows the list as text; `simpleviz check` reports it: `line N: ??
-  storage takes 2 to 4 choices, - [ ] lines; it has 1`.
+A slide whose first line is `?? name` (or `??? name`, which waits for
+Submit) asks a question: its task list is the 2 to 4 choices, `- [x]` a
+right one, and the answers land in `talk.answers.edn` beside `talk.md`.
+Read [reference/quizzes.md](reference/quizzes.md) before writing one or
+reading the answers.
 
 ## Tables
 
 A GitHub table in an md file calculates: a body cell starting with `=(`
-is a formula, plain Clojure; the page shows its result, the formula on
-hover. A ```` ```simpleviz-table ```` block right above the table
-formats its cells, and the page hides it.
-
-````markdown
-```simpleviz-table
-[:b] (fn [v _] (if (> v 500) {:color "red" :text (str v " €")} (str v " €")))
-```
-
-| service | cost |
-|---------|-----:|
-| compute | 620  |
-| storage | 140  |
-| total   | =(sum :b) |
-````
-
-- Columns are letters (`:a` … `:z`, `:aa`), rows the body rows from 1.
-  A range is a column, then no row (all of it), one row, or a first and
-  a last row, flat: `(sum :a 4 8 :b 1 4)`. `sum`, `avg`, `count`, `min`,
-  `max` and `table` (the values, a vector) take ranges and count only the
-  numbers. Formula cells are in no range, so a totals row can sum its
-  column. Everything else is plain Clojure: `(format "%.2f" (avg :b))`.
-- A cell's value is its number, else its text. The block's pairs are a
-  range and a fn, run top to bottom on each covered cell's value (a
-  formula's result too) and its place `{:row :col :raw}`; a fn may take
-  only the value. A string or number returned is what the cell shows and
-  what the next fn gets; a map colours it (`:color`, `:background`,
-  `:border`; `:text` replaces the value). Formulas see the plain values.
-- Over a data file: the block starts with `>> [sales](data/sales.csv)`
-  (`.csv`, `.jsonl`, `.json` or `.edn`; relative to the md file), then
-  for json, jsonl and edn `>> [:item :qty [:price :net]]`, its fields (a
-  csv's header names them; fields pick by name, `>> ["item" "qty"]`).
-  Formulas then address the data: columns the fields in order, rows the
-  records; `(rows)` is every record as a map `{:a "tea" :b 2}`. No record
-  shows by itself — each cell you want is a formula:
-
-  ````markdown
-  ```simpleviz-table
-  >> [invoices](invoices.csv)
-  ```
-
-  | what     | value |
-  |----------|------:|
-  | invoices | =(count (rows)) |
-  | total    | =(sum :c) |
-  ````
-
-- Formulas run in a sandbox (SCI: no files, network or interop), a
-  second each. A failing formula shows its error in its cell.
-  `simpleviz check` does not run formulas: serve the file and look, or
-  read the cells in the page.
+is a formula, plain Clojure (`=(sum :b)`); a ```` ```simpleviz-table ````
+block right above the table formats its cells or reads a CSV, JSON or EDN
+file. Read [reference/tables.md](reference/tables.md) before writing one.
 
 ## Charts
 
-A ```` ```simpleviz-chart-table ```` block right below a table shows the
-table as a chart; the page hides the table behind a Table button. A
-```` ```simpleviz-chart ```` block charts a data file without a table.
-
-````markdown
-| quarter | tea | coffee |
-|---------|----:|-------:|
-| Q1      | 120 | 80     |
-| Q2      | 140 | 95     |
-| total   | =(sum :b) | =(sum :c) |
-
-```simpleviz-chart-table
-{:kind :bar :x :a :y [:b :c] :rows [1 2] :title "Sales"}
-```
-
-```simpleviz-chart
->> [the sales](sales.csv)
->> ["units" "price"]
-{:kind :scatter :x :a :y [:b]}
-```
-````
-
-- The map: `:kind` `:bar`, `:line` or `:scatter`; `:x` one column, `:y`
-  one (`:b`) or a vector (`[:b :c]`, a series each); `:rows [from to]`
-  the body rows to chart (leave out a totals row); `:stack true` and
-  `:horizontal true` for bars; `:title`. Any other key is an error.
-- Of a table: `:a` is its first column (usually the labels), rows its
-  body rows from 1. A formula is charted by its number, not its
-  formatted text; a table over a data file is charted by the cells it
-  shows, not the file's records. One chart block per table, after it
-  (blank lines allowed, nothing else); for a second chart, repeat the
-  table.
-- Alone: the first lines are a table block's data lines, `>>` the data,
-  then `>>` its fields, required here: their order makes the letters,
-  and they may pick a subset. Each record is a row; the chart doesn't
-  group or sum — sum in a table and chart that. A line or scatter whose
-  x values are all numbers gets a numeric axis, else evenly spaced
-  categories.
-- `simpleviz check` warns about a chart block not right below a table,
-  a map that doesn't read or names a column or row that isn't there,
-  and data that can't be read. It runs no formulas.
+A ```` ```simpleviz-chart-table ```` block right below a table shows it as
+a bar, line or scatter chart; a ```` ```simpleviz-chart ```` block charts a
+data file alone. Read [reference/tables.md](reference/tables.md) before
+writing one: its keys are fixed, and any other is an error.
 
 ## Checking
 

@@ -1,5 +1,6 @@
 (ns simpleviz.scene
-  (:require [simpleviz.editor :refer [ref-of]]))
+  (:require [paths :refer [video-path?]]
+            [simpleviz.editor :refer [ref-of]]))
 
 ;; layout + graph + type-color slots -> flat, back-to-front draw list with absolute
 ;; coordinates: boxes, edges, edge labels, nodes. Pure data; the canvas
@@ -70,6 +71,26 @@
   "The room lines take: LINE-H each plus a little air below, 0 for none."
   [lines]
   (if (empty? lines) 0 (+ 4 (* LINE-H (count lines)))))
+
+;; a node's :image shows above its name, PIC-GAP below the node's top, at
+;; its own size or scaled down to fit PIC-W x PIC-H
+(def ^:private PIC-W 220)
+(def ^:private PIC-H 160)
+(def PIC-GAP 8)
+
+(defn picture-size
+  "The {:w :h} node `n` draws its picture at, nil without a loaded one
+  (:picture {:w :h} its own size)."
+  [n]
+  (let [{:keys [w h]} (or (:picture n) {})]
+    (when (and (some? w) (some? h) (pos? w) (pos? h))
+      (let [k (js/Math.min 1 (/ PIC-W w) (/ PIC-H h))]
+        {:w (* k w) :h (* k h)}))))
+
+(defn picture-height
+  "The room node `n`'s picture takes above its name, 0 without one."
+  [n]
+  (if-let [s (picture-size n)] (+ PIC-GAP (:h s)) 0))
 
 ;; a :type "database" node is drawn as the database cylinder: an ellipse
 ;; of this half-height at top and bottom, the layout adding both rims
@@ -192,6 +213,9 @@
                                     :name (:name node) :type (:type node)
                                     :attrs (:attrs node)
                                     :ref? (some? (ref-of node))
+                                    :video? (video-path? (ref-of node))
+                                    :picture (when-let [s (picture-size node)]
+                                               (assoc s :img (:img (:picture node))))
                                     :md-ref? (some? (ref-of node :md-ref))
                                     :text-lines (text-lines (:text (:attrs node)) (or measure naive-measure))
                                     :database? (database? (:type node))

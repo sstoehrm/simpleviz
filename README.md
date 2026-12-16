@@ -57,7 +57,7 @@ own — [40-second video](docs/assets/whats-new-0.47.mp4)
 - [Charts](docs/charts.md) — a table shown as a bar, line or scatter
   chart, or a chart of a CSV, JSON or EDN file on its own.
 - [Presentations](docs/presentations.md) — an md file as slides, a graph,
-  doc or picture beside each; exported as a PDF.
+  doc, picture or video beside each; exported as a PDF.
 - [Quizzes](docs/quizzes.md) — questions and polls on a slide, the
   answers written to a file an agent can read.
 

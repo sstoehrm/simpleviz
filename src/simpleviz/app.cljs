@@ -48,6 +48,8 @@
    ;; select mode (s s, s a, s r): {:ids the scene ids of the nodes and
    ;; boxes selected, :rect true while the next drag spans a rectangle}
    :multi nil
+   ;; the video playing over the page (play!), root-relative; nil: none
+   :player nil
    :collapsed-boxes #{} :export-menu false
    ;; a link of the md page to a graph not there yet (offer-side!):
    ;; {:path :compare :files :truncated :query :busy :error}, shown beside the page
@@ -242,7 +244,7 @@
 (defn- cancel-id-entry! []
   (swap! state assoc :id-entry nil))
 
-(declare relayout! json-of post-json post-edit! convert-kind! delete! current-edit-target-editable? follow-ref! navigate! run-chord-action!
+(declare play! player-view relayout! json-of post-json post-edit! convert-kind! delete! current-edit-target-editable? follow-ref! navigate! run-chord-action!
          open-md! save-md! close-md! open-page! root-path! load-nav!
          save-if-dirty! save-before-leaving! follow-link! sync-gutter-scroll!
          follow-to! close-side! start-side! focus-md-start! show-slide! leave-present! pick! submit!
@@ -327,6 +329,68 @@
   [k c]
   (if (some? c) (str c ">" k) (str k)))
 
+(defn- file-url
+  "Where the page loads the served folder's file at root-relative `path`."
+  [path]
+  (str "api/file?path=" (js/encodeURIComponent path)))
+
+;; the node pictures loaded, "path version" -> a promise of {:img :w :h},
+;; nil for one the browser can't show
+(def ^:private pictures (js/Map.))
+
+(defn- ^:async load-picture!
+  "The picture at root-relative `path` as {:img :w :h}, its own size —
+  its src a data: URL, so an exported SVG holds the picture itself; nil
+  when it can't be loaded or shown."
+  [path]
+  (try
+    (let [resp (js-await (js/fetch (file-url path)))
+          _ (when-not (.-ok resp) (throw (js/Error. (str path " not loaded"))))
+          blob (js-await (.blob resp))
+          url (js-await (js/Promise. (fn [ok fail]
+                                       (let [r (js/FileReader.)]
+                                         (set! (.-onload r) (fn [_] (ok (.-result r))))
+                                         (set! (.-onerror r) (fn [_] (fail (.-error r))))
+                                         (.readAsDataURL r blob)))))
+          img (js/Image.)]
+      (set! (.-src img) url)
+      (js-await (.decode img))
+      ;; an SVG may name no size of its own
+      {:img img :w (if (pos? (.-naturalWidth img)) (.-naturalWidth img) 150)
+       :h (if (pos? (.-naturalHeight img)) (.-naturalHeight img) 150)})
+    (catch :default _ nil)))
+
+(defn- ^:async with-pictures!
+  "Graph payload `raw` (api/graph) with the pictures of its nodes, its
+  steps' too, loaded into their :picture before anything is laid out: a
+  picture's size is the node's. One that won't load leaves its node
+  without, and a warning."
+  [raw]
+  (let [nodes (filterv (fn [n] (some? (:picture n)))
+                       (mapcat (fn [g] (js/Object.values (or (:nodes g) {})))
+                               (into [raw] (map :graph (or (:steps raw) [])))))
+        failed (js/Set.)]
+    (when (> (.-size pictures) 500) (.clear pictures))
+    (js-await
+     (js/Promise.all
+      (mapv (fn [n]
+              (let [{:keys [path v]} (:picture n)
+                    k (str path " " v)]
+                (when-not (.has pictures k) (.set pictures k (load-picture! path)))
+                (.then (.get pictures k)
+                       (fn [pic]
+                         (if (some? pic)
+                           (assoc! n :picture pic)
+                           ;; not kept: the next load of the graph tries again
+                           (do (.delete pictures k)
+                               (assoc! n :picture nil)
+                               (.add failed (str "node \"" (:id n) "\": :image \"" (:image (:attrs n))
+                                                 "\" is not a picture the browser shows"))))))))
+            nodes)))
+    (when (pos? (.-size failed))
+      (assoc! raw :warnings (into (vec (or (:warnings raw) [])) (js/Array.from failed))))
+    raw))
+
 (defn- ^:async step-graph
   "The graph of step k of `states`, or, with step `c`, the comparison of
   step c (old) with step k (new) — read-only, asked of the server:
@@ -337,7 +401,7 @@
     (let [q (file-query)
           url (str "api/graph" q (if (= q "") "?" "&") "steps=" c "," k)
           raw (js-await (json-of (js/fetch url) "not connected"))]
-      (if (some? (:error raw)) raw (with-boxes-by-name raw)))))
+      (if (some? (:error raw)) raw (with-boxes-by-name (js-await (with-pictures! raw)))))))
 
 ;; counts the views asked for: only the last one asked lands
 (def ^:private view-gen (atom 0))
@@ -1191,7 +1255,7 @@
      [:h2 "How to use"]
      (help-section
       "Navigate"
-      "Drag to pan, scroll to zoom. Hover an element to see its name and attributes; click it to inspect and edit them. A node of type database is drawn as a cylinder; :text on a node or box shows inside it, on an edge under its label. A double border marks a node with a :ref, a dotted border a node or box with an :md-ref (a linked markdown doc — \"open md\", f m, edits it); the mark on a node's corner is its :state — grey disc new, blue half disc in-progress, red square blocked, green check done. :highlight true draws a thin ring in the accent color round a node, box or edge. The − in a box header collapses the box to a single node — the panel on the left lists collapsed boxes and re-expands them."
+      "Drag to pan, scroll to zoom. Hover an element to see its name and attributes; click it to inspect and edit them. A node of type database is drawn as a cylinder; :text on a node or box shows inside it, on an edge under its label. A double border marks a node with a :ref, a dotted border a node or box with an :md-ref (a linked markdown doc — \"open md\", f m, edits it); the mark on a node's corner is its :state — grey disc new, blue half disc in-progress, red square blocked, green check done. :image \"img/logo.png\" shows a picture in a node; a :ref to an .mp4 or .webm marks it with ▶, and following it plays the video. :highlight true draws a thin ring in the accent color round a node, box or edge. The − in a box header collapses the box to a single node — the panel on the left lists collapsed boxes and re-expands them."
       "A :pair (\"views/deploy.edn#api\", or a vector of them) links a node or box to the same thing in another graph. The ⇄ mark on an element's bottom-left corner shows its pairs — red when one is broken; the inspector lists them, those declared here and those pointing here. Click one, or use \"follow pair\" (f p, or f p 1–9 with several — the inspector numbers them), to open that graph with the element selected.")
      (help-section
       "Edit"
@@ -1204,7 +1268,7 @@
       "simpleviz notes.md opens a markdown file rendered, in a centered column — headings, emphasis, quotes, lists and task lists, links, pictures, tables, footnotes, code; Edit switches to the plain text, Read back. Its links to graphs and md files follow on click — [text](sub/graph.edn), ![img](x.png), [text](other.md), reference links too; relative to the md file, never above the served folder. In the plain text a » in the gutter marks each line with such a link (»2 lists the links of that line). A graph or exported image opens to the right of the text, its link and » highlighted, and works like any graph; ⤢ full view opens it on its own, × closes it. A link to a graph in the md file's folder or below that isn't there yet offers, on the right, to create it empty or as a copy of another graph of the served folder — the copy keeps its :ref paths as written. A link with ?compare=next — [text](graph.edn?compare=next) — shows the graph compared with its fork graph-next.edn, refs followed inside it too. An md file opens in place of this one; the trail at the top leads back. Unsaved text is saved before you leave the page — when that fails you stay. A :ref to an .md file opens it the same way; the doc panel of :md-ref has the » gutter too."
       "A table cell starting with =( is a formula: the cell shows its result, the formula on hover. Columns are letters, rows the body rows from 1: (sum :b) adds column b, (sum :a 4 8 :b 1 4) rows 4 to 8 of a and 1 to 4 of b; table, avg, count, min and max take the same ranges, the rest is plain Clojure. A ```simpleviz-table block right above the table formats cells: pairs of a range and a fn, run top to bottom on each cell's value (and its place, {:row :col :raw}) — [:c] #(str %1 \" €\") shows what it returns, [:d] (fn [v _] {:color \"red\"}) colours the cell (:color, :background, :border, plus :text). Formulas see the plain values; formula cells are in no range. A block starting >> [sales](data/sales.csv) (then optionally >> [:item :qty] — fields, needed for .json, .jsonl, .edn) puts data behind the table: its formulas then address the data — columns in the order of the fields, rows the records — and (rows) gives every record as a map {:a … :b …}."
       "A ```simpleviz-chart-table block right below a table shows it as a chart — {:kind :bar :x :a :y [:b :c]}, :kind :bar, :line or :scatter, plus :rows [1 4], :stack true, :horizontal true, :title — and its Table button switches to the table and back; a formula is charted by its number. A ```simpleviz-chart block charts a data file alone: >> [sales](sales.csv), then >> [\"units\" \"price\"], its fields as the letters, then the map."
-      "Present shows the page as slides: a line of just --- starts the next one, and a slide whose first line is > [text](path) — > and just a link, any other > line stays a quote; >> works too — shows that graph, md file or picture beside its text (a graph link with ?compare=next shows it compared with its fork). → or space steps forward, ← back, Home and End jump; Esc leaves. The graph can be hovered, inspected, panned and collapsed, not edited. A slide whose first line is ?? name asks a question: its - [ ] lines are the choices, [x] the right one; ??? asks for Submit before → goes on, then shows the right choice and the explanation indented under the one picked. The answers are kept in talk.answers.edn beside talk.md.")
+      "Present shows the page as slides: a line of just --- starts the next one, and a slide whose first line is > [text](path) — > and just a link, any other > line stays a quote; >> works too — shows that graph, md file, picture or video beside its text (a graph link with ?compare=next shows it compared with its fork). → or space steps forward, ← back, Home and End jump; Esc leaves. The graph can be hovered, inspected, panned and collapsed, not edited. A slide whose first line is ?? name asks a question: its - [ ] lines are the choices, [x] the right one; ??? asks for Submit before → goes on, then shows the right choice and the explanation indented under the one picked. The answers are kept in talk.answers.edn beside talk.md.")
      (help-section
       "Keys"
       "Chords act on the selection, when no text field has focus (the toolbar buttons show them); the first key opens a pop-out of what comes next, which can be clicked too: d d delete · e 1/2/3/4 edge direction → ← ↔ — · c s / c t change an edge's source / target · c b turn the selected node into a box (it keeps its edges) · c n turn the selected box into a node, what it held beside it and connected to it · a e add edge · a b add to box (node) or add a box as member (box) · a n add a node as member (box) — either moves it out of the box it was in · n n n new node (connected to the selected node, or inside the selected box) · n n b new box (inside the selected box) · n n s new node in the selection's box · n n c / n n i new node in the selection's box, connected from / to it · n n e split the selected edge with a new node · n b wrap the selection in a new box · r r rename the id · r n take a node out of the selected box · r b take the selected node out of its box · f r follow the selection's :ref · f p follow the selection's pair (f p 1–9 with several) · f m open the selection's :md-ref doc (Ctrl+S saves it) · s s select mode: click nodes and boxes to add or drop them · s a select all · s r select by dragging a rectangle · then y y copy / x x cut / d d delete them — a box with what it holds, and the edges among them all · p p paste what was copied or cut, here or in another graph (into the selected box; a taken id gets -1). Esc cancels a pending chord and ends select mode; ? toggles this help; Ctrl+Z undoes.")
@@ -1496,24 +1560,34 @@
                               (str (:label l) " → " (:dest l))])
                            (:links m)))))))
 
-(defn- file-url
-  "Where the page loads the served folder's file at root-relative `path`."
-  [path]
-  (str "api/file?path=" (js/encodeURIComponent path)))
+(defn- video
+  "The player for the video at `src`, a page's or web URL, named `label`."
+  [src label cls]
+  [:video {:class cls :src src :aria-label label :controls true :preload "metadata" :playsinline true}])
+
+(defn- video-url?
+  "Does web URL `url` name a video, whatever query follows its path?"
+  [url]
+  (paths/video-path? (first (.split url (js/RegExp. "[?#]")))))
 
 (defn- picture
-  "Image link `l` of the md file at `md-path` as the picture: a web URL as
-  it is, a picture of the served folder through /api/file; nil for
-  anything else, which stays a link."
+  "Image link `l` of the md file at `md-path` as the picture, or the
+  player of a video: a web URL as it is, a file of the served folder
+  through /api/file; nil for anything else, which stays a link."
   [md-path l]
   (let [dest (:dest l)]
     (if (.test #"^https?:" dest)
-      [:img {:class "md-img" :src dest :alt (:label l)}]
+      (if (video-url? dest)
+        (video dest (:label l) "md-video")
+        [:img {:class "md-img" :src dest :alt (:label l)}])
       (let [{:keys [path]} (editor/link-target md-path dest)
             kind (when (some? path) (slides/side-kind path))]
-        (when (or (= kind "image") (= kind "export"))
+        (cond
+          (= kind "video") (video (file-url path) (:label l) "md-video")
+          (or (= kind "image") (= kind "export"))
           [:img {:class "md-img" :alt (:label l)
-                 :src (file-url path)}])))))
+                 :src (file-url path)}]
+          :else nil)))))
 
 (defn- in-page-click
   "A click on a link within the page — a footnote and the way back:
@@ -1533,14 +1607,15 @@
   as its » does (pressed while its graph shows beside the page), a URL
   opens in a new tab, anything else is text that says why it isn't a
   link. An image shows as the picture — one that also follows (an
-  exported graph) inside its link."
+  exported graph) inside its link — and a video as its player, whose
+  clicks are its own."
   [md-path side side-compare]
   (fn [l kids]
     (let [dest (:dest l)
           pic (when (= "image" (:kind l)) (picture md-path l))
           kids (if (some? pic) [pic] kids)]
       (cond
-        (and (some? pic) (not (mdlinks/followable? dest))) pic
+        (and (some? pic) (or (= :video (first pic)) (not (mdlinks/followable? dest)))) pic
         (.test #"^(https?|mailto):" dest)
         (into [:a {:href dest :target "_blank" :rel "noopener noreferrer" :title dest}] kids)
         (mdlinks/followable? dest)
@@ -1805,10 +1880,12 @@
 
 (defn- side-body
   "What a slide's >> shows beside it, by its side {:kind :path :text}:
-  the picture, the md file rendered, or why it can't show."
+  the picture, the video's player, the md file rendered, or why it can't
+  show."
   [{:keys [kind path text]}]
   (case kind
     "image" [:img {:src (file-url path) :alt path}]
+    "video" (video (file-url path) path "side-video")
     "md" (into [:div {:class "md-doc" :on-click in-page-click}]
                (if (some? text)
                  (markdown/render text (present-link-fn path) (calc-for! path text))
@@ -1816,9 +1893,12 @@
     [:div {:class "present-side-error"} text]))
 
 (defn- no-picture
-  "The side of a slide whose picture at `path` won't load."
-  [path]
-  {:kind "error" :text (str path " — no such picture, or not one the browser shows")})
+  "The side of a slide whose picture or video (`kind`) at `path` won't
+  load."
+  [kind path]
+  {:kind "error" :text (if (= kind "video")
+                         (str path " — no such video, or not one the browser plays")
+                         (str path " — no such picture, or not one the browser shows"))})
 
 (defn- present-side-view
   "Beside the slide: the md file or picture its >> names, or why it
@@ -2188,7 +2268,8 @@
    (when pres (present-side-view st))
    ;; the inspector: beside the graph of an md page too, not beside a docked doc
    (when (and (some? (:selected st)) (or (nil? (:md st)) split))
-     (details-view st))]))
+     (details-view st))
+   (when (some? (:player st)) (player-view (:player st)))]))
 
 (defn- app-view [st]
   (if (some? (:print st))
@@ -2387,7 +2468,7 @@
     (when (nil? (:scene @state))
       (swap! state assoc :load-stage "loading graph…"))
     (let [resp (js-await (js/fetch (str "api/graph" q)))
-          raw (js-await (.json resp))]
+          raw (js-await (with-pictures! (js-await (.json resp))))]
       (cond
         (not= q (file-query)) nil
         (some? (:error raw))
@@ -2693,15 +2774,47 @@
 
 (defn- ^:async follow-ref!
   "Follow the selection's ref: resolve it against the graph shown and
-  follow it, creating it while the file being edited is editable. A ref
+  follow it, creating it while the file being edited is editable; a
+  video plays over the page. A ref
   that climbs above the served folder is refused here with a banner."
   [ref]
   (let [st @state
         target (paths/resolve-ref (:path (:graph st)) ref)]
-    (if (nil? target)
+    (cond
+      (nil? target)
       (swap! state assoc :nav-error (str "ref " (pr-str ref) " leaves the served folder"))
+      (= "video" (editor/doc-kind target)) (play! target)
+      :else
       (js-await (follow-to! target {:create? (and (current-edit-target-editable? st)
                                                   (= "graph" (editor/doc-kind target)))})))))
+
+(defn- play!
+  "Play the video at root-relative `path` over the page, until Esc, × or
+  a click beside it."
+  [path]
+  (swap! state assoc :player {:path path :error false}))
+
+(defn- close-player! [] (swap! state assoc :player nil))
+
+(defn- player-view
+  "The video playing over the page, or that it can't."
+  [{:keys [path error]}]
+  [:div {:id "player" :on-click (fn [e]
+                                  (.stopPropagation e)
+                                  (when (identical? (.-target e) (.-currentTarget e)) (close-player!)))}
+   [:div {:class "player-box" :role "dialog" :aria-modal "true" :aria-label path}
+    [:div {:class "player-bar"}
+     [:span {:class "player-name"} path]
+     [:button {:id "player-close" :type "button" :title "Close (Esc)" :aria-label "Close"
+               :on-click (fn [_] (close-player!))}
+      "×"]]
+    (if error
+      [:p {:class "player-error"} "No such video, or not one the browser plays."]
+      (update (video (file-url path) path "player-video") 1 merge
+              {:autoplay true
+               :on-error (fn [_] (swap! state update :player (fn [p] (when (some? p) (assoc p :error true)))))
+               ;; its keys (space, arrows) are for the video from the start
+               :on-render (fn [{:keys [node lifecycle]}] (when (= lifecycle "mount") (.focus node)))}))]])
 
 (defn- working-pairs
   "The pairs of selection payload sel that can be followed."
@@ -3049,13 +3162,13 @@
 
 (defn- ^:async side-of
   "What `>> dest` on a slide of the md page at `md-path` shows: {:kind
-  \"graph\"|\"md\"|\"image\" :path root-relative}, or {:kind \"error\"
+  \"graph\"|\"md\"|\"image\"|\"video\" :path root-relative}, or {:kind \"error\"
   :text why} when it can't. A graph is compared under `compare`."
   [md-path dest compare]
   (let [{:keys [path error]} (editor/link-target md-path dest)
         kind (when (some? path) (slides/side-kind path))]
     (cond (some? error) {:kind "error" :text error}
-          (nil? kind) {:kind "error" :text (str dest " — not a graph, an md file or an image")}
+          (nil? kind) {:kind "error" :text (str dest " — not a graph, an md file, an image or a video")}
           (= kind "export") {:kind (js-await (export-kind path compare)) :path path}
           :else {:kind kind :path path})))
 
@@ -3071,16 +3184,30 @@
                    (not (:exists out)) {:kind "error" :text (str "no such file: " (:path side))}
                    :else (assoc side :text (:text out)))))))
 
+(defn- loads-video
+  "A promise that resolves once the browser has read what the video at
+  `src` is, and rejects when it can't play it."
+  [src]
+  (js/Promise. (fn [ok fail]
+                 (let [v (js/document.createElement "video")
+                       done (fn [f] (fn [e] (.removeAttribute v "src") (.load v) (f e)))]
+                   (.addEventListener v "loadedmetadata" (done ok) {:once true})
+                   (.addEventListener v "error" (done fail) {:once true})
+                   (set! (.-preload v) "metadata")
+                   (set! (.-src v) src)))))
+
 (defn- ^:async check-picture!
-  "Load the picture of slide side `side`: one that won't load shows why
-  instead, unless slide change `gen` was overtaken."
-  [side gen]
-  (let [img (js/Image.)]
-    (set! (.-src img) (file-url (:path side)))
-    (try (js-await (.decode img))
-         (catch :default _
-           (when (= gen @present-gen)
-             (swap! state assoc-in [:present :side] (no-picture (:path side))))))))
+  "Load the picture or video of slide side `side`: one that won't load
+  shows why instead, unless slide change `gen` was overtaken."
+  [{:keys [kind path]} gen]
+  (try (if (= kind "video")
+         (js-await (loads-video (file-url path)))
+         (let [img (js/Image.)]
+           (set! (.-src img) (file-url path))
+           (js-await (.decode img))))
+       (catch :default _
+         (when (= gen @present-gen)
+           (swap! state assoc-in [:present :side] (no-picture kind path))))))
 
 (defn- ^:async load-answers!
   "Take the answers to the questions of the md page presented from its
@@ -3180,7 +3307,7 @@
                 (swap! state assoc-in [:present :side] side)
                 (case (:kind side)
                   "md" (js-await (show-md-side! side gen))
-                  "image" (js-await (check-picture! side gen))
+                  ("image" "video") (js-await (check-picture! side gen))
                   nil))))))))
 
 (defn- leave-present!
@@ -3208,7 +3335,7 @@
   "A key while presenting: → ↓ space and Page Down step forward, ← ↑ and
   Page Up back, Home and End jump to the ends — forward never past a ???
   waiting for its Submit; Esc closes the inspector, else leaves. Space
-  on a focused choice or Submit presses it. Other keys do nothing."
+  on a focused choice or Submit presses it, on a video plays it. Other keys do nothing."
   [e]
   (let [st @state
         ds (deck st)
@@ -3221,7 +3348,7 @@
              nil)]
     (cond
       (and (= (.-key e) " ") (some? (.-activeElement js/document))
-           (some? (.closest (.-activeElement js/document) "#present-slide button")))
+           (some? (.closest (.-activeElement js/document) "#present-slide button, video")))
       nil
       (some? to) (let [to (max 0 (min to (dec (count ds))))
                        land (slides/stop-at ds (:answers st) i to)]
@@ -3400,6 +3527,7 @@
     (swap! state assoc :link-menu nil)
     (cond
       (some? error) (swap! state assoc :nav-error error)
+      (= kind "video") (play! path)
       ;; the md page shows a graph beside it rather than leaving; one
       ;; of its own folder that isn't there yet may start as a copy
       (and (:page md) (= kind "graph"))
@@ -3786,11 +3914,27 @@
                     (let [side (or (:side (:present @state)) (js-await (graph-side)))]
                       (js-await (print-sides (inc i) (conj out side) (assoc taken k side))))))))
 
+(defn- first-frame
+  "Take the controls off `<video>` element v, on paper there is nothing
+  to press; a promise that resolves once it has a frame to print, can't
+  have one, or 5 s went by."
+  [v]
+  (set! (.-controls v) false)
+  (js/Promise. (fn [ok]
+                 (if (or (>= (.-readyState v) 2) (some? (.-error v)))
+                   (ok nil)
+                   (do (.addEventListener v "loadeddata" ok {:once true})
+                       (.addEventListener v "error" ok {:once true})
+                       (js/setTimeout ok 5000)
+                       ;; metadata alone has no frame
+                       (set! (.-preload v) "auto"))))))
+
 (defn- ^:async pdf-export
   "window.simplevizExport for \"pdf\": wait for the md page, present each
   slide once to take what its >> shows, then lay the deck out a page
   per slide (print-view) and wait for what the pages still load —
-  formula results and charts, pictures, fonts. {:slides n :pages m
+  formula results and charts, pictures, the first frame of videos,
+  fonts. {:slides n :pages m
   :problems [[slide-number why]]}, a page more for each step of a graph
   beside a slide, a problem each side that can't show:
   browser.clj prints the PDF of the page. A deck without slides fails."
@@ -3807,6 +3951,7 @@
     (js-await (.-ready js/document.fonts))
     (js-await (js/Promise.all (mapv (fn [img] (.catch (.decode img) (fn [_] nil)))
                                     (js/Array.from (js/document.querySelectorAll "#print img")))))
+    (js-await (js/Promise.all (mapv first-frame (js/Array.from (js/document.querySelectorAll "#print video")))))
     {:slides (count sides)
      :pages (count (editor/print-pages sides))
      :problems (vec (keep-indexed (fn [i side] (cond (= "error" (:kind side)) [(inc i) (:text side)]
@@ -3879,6 +4024,9 @@
 (js/window.addEventListener "keydown"
   (fn [e]
     (cond
+      ;; a video over the page has the keys
+      (some? (:player @state)) (when (= (.-key e) "Escape") (close-player!))
+
       (and (or (.-ctrlKey e) (.-metaKey e))
            (= (.toLowerCase (.-key e)) "s")
            (some? (:md @state)))

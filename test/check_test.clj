@@ -175,3 +175,14 @@
       (is (= {:error nil :warnings ["line 1: chart: no column :b — the chart has 1"]}
              (check/check (str (fs/file dir "notes.md")))))
       (finally (fs/delete-tree outer)))))
+
+(deftest check-reports-node-images-and-videos-that-are-not-there
+  (let [dir (temp-folder-with {"g.edn" "{:nodes {:a {:image \"a.png\"} :b {:image \"b.png\" :ref \"c.mp4\"}}}"
+                               "a.png" "x"
+                               "n.md" "![a](v.mp4) and [b](w.webm)\n\n[c](w.webm?compare=next)\n"
+                               "w.webm" "x"})]
+    (is (= {:error nil :warnings ["node \"b\": :image \"b.png\" not found" "node \"b\": :ref \"c.mp4\" not found"]}
+           (check/check (str (fs/path dir "g.edn")))))
+    (is (= ["line 1: v.mp4 not found" "line 3: w.webm: compare needs a graph file (.edn, .png or .svg)"]
+           (:warnings (check/check (str (fs/path dir "n.md"))))))
+    (fs/delete-tree dir)))

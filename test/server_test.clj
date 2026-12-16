@@ -2331,3 +2331,143 @@
       (finally
         (stop)
         (babashka.fs/delete-tree dir)))))
+
+;; ---- videos (/api/file with Range) and pictures in nodes (:image) ----
+
+(defn- file-get [q & [range]]
+  (serve/handler {:uri "/api/file" :query-string q :headers (if range {"range" range} {})}))
+
+(deftest api-file-serves-a-video-in-ranges
+  ;; a browser seeks in a video only when its ranges are answered
+  (with-temp-dir*
+    (fn [dir]
+      (serve! (write! dir "deck.md" "# deck"))
+      (write! dir "clip.webm" (byte-array (range 10)))
+      (write! dir "clip.mp4" (byte-array [1]))
+      (is (= "video/mp4" (get-in (file-get "path=clip.mp4") [:headers "Content-Type"])))
+      (let [whole (file-get "path=clip.webm")]
+        (is (= 200 (:status whole)))
+        (is (= "video/webm" (get-in whole [:headers "Content-Type"])))
+        (is (= "bytes" (get-in whole [:headers "Accept-Ranges"])))
+        (is (= (range 10) (body-bytes whole))))
+      (doseq [[r content-range bytes] [["bytes=0-" "bytes 0-9/10" (range 10)]
+                                       ["bytes=2-4" "bytes 2-4/10" [2 3 4]]
+                                       ["bytes=8-99" "bytes 8-9/10" [8 9]]
+                                       ["bytes=-3" "bytes 7-9/10" [7 8 9]]
+                                       ["bytes=-99" "bytes 0-9/10" (range 10)]]]
+        (let [resp (file-get "path=clip.webm" r)]
+          (is (= 206 (:status resp)) r)
+          (is (= content-range (get-in resp [:headers "Content-Range"])) r)
+          (is (= "video/webm" (get-in resp [:headers "Content-Type"])) r)
+          (is (= bytes (body-bytes resp)) r)))
+      (doseq [r ["bytes=10-" "bytes=-0"]]
+        (let [resp (file-get "path=clip.webm" r)]
+          (is (= 416 (:status resp)) r)
+          (is (= "bytes */10" (get-in resp [:headers "Content-Range"])) r)))
+      ;; no range we know: the whole file, as the standard has it
+      (doseq [r ["bytes=4-2" "bytes=-" "bytes=0-1,4-5" "lines=1-2" "bytes=x-"]]
+        (is (= 200 (:status (file-get "path=clip.webm" r))) r)))))
+
+(deftest api-file-answers-a-long-range-a-part-at-a-time
+  ;; a film is never read into memory whole: the browser asks for the rest
+  (with-temp-dir*
+    (fn [dir]
+      (serve! (write! dir "deck.md" "# deck"))
+      (write! dir "film.webm" (byte-array (+ 5 (* 4 1024 1024))))
+      (let [resp (file-get "path=film.webm" "bytes=1-")]
+        (is (= 206 (:status resp)))
+        (is (= "bytes 1-4194304/4194309" (get-in resp [:headers "Content-Range"])))
+        (is (= 4194304 (count (body-bytes resp))))))))
+
+(defn- graph-of [& [query]]
+  (json/parse-string (:body (serve/handler {:uri "/api/graph" :query-string query})) true))
+
+(deftest a-node-image-comes-with-its-path-and-version
+  (with-temp-dir*
+    (fn [dir]
+      (write! dir "img/logo.png" (byte-array [1 2 3]))
+      (write! dir "sub/g.edn" "{:nodes {:a {:image \"../img/logo.png\"} :b {}}}")
+      (serve! (write! dir "root.edn" "{:nodes {:r {:image \"img/logo.png\"}}}"))
+      (is (= "img/logo.png" (get-in (graph-of) [:nodes :r :picture :path])))
+      (let [g (graph-of "file=sub%2Fg.edn")]
+        (is (= "img/logo.png" (get-in g [:nodes :a :picture :path])) "relative to the graph's own file")
+        (is (string? (get-in g [:nodes :a :picture :v])))
+        (is (nil? (get-in g [:nodes :b :picture])))
+        (is (= [] (:warnings g)))))))
+
+(deftest a-node-image-that-cannot-show-warns
+  (with-temp-dir*
+    (fn [dir]
+      (write! dir "secret.png" (byte-array [1]))
+      (serve! (write! dir "s/g.edn" (str "{:nodes {:a {:image \"nope.png\"} :b {:image \"../secret.png\"}"
+                                         " :c {:image \"https://example.com/x.png\"}}"
+                                         " :boxes {:z {:image \"x.png\" :components [:a]}}}")))
+      (let [g (graph-of)]
+        (is (every? (fn [n] (nil? (:picture n))) (vals (:nodes g))))
+        (is (= #{"node \"a\": :image \"nope.png\" not found"
+                 "node \"b\": :image \"../secret.png\" leaves the served folder"
+                 "node \"c\": :image \"https://example.com/x.png\" is a web address; save the picture beside the graph"
+                 "box \"z\": :image shows in nodes only"}
+               (set (:warnings g))))))))
+
+(deftest an-image-a-step-adds-warns-with-the-step
+  ;; once: the base's own warning isn't repeated for each step
+  (with-temp-dir*
+    (fn [dir]
+      (serve! (write! dir "g.edn" (str "{:nodes {:a {:image \"nope.png\"}}"
+                                       " :steps [{:name \"one\" :edits [[[:nodes :b] :+ {:image \"gone.png\"}]]}"
+                                       " {:name \"two\" :edits []}]}")))
+      (is (= ["node \"a\": :image \"nope.png\" not found"
+              "step 1 \"one\": node \"b\": :image \"gone.png\" not found"
+              "step 2 \"two\": node \"b\": :image \"gone.png\" not found"]
+             (:warnings (graph-of)))))))
+
+(deftest an-image-that-names-no-picture-file-stays-an-ordinary-attribute
+  ;; a container image, a number, a map: graphs had :image before this
+  (with-temp-dir*
+    (fn [dir]
+      (serve! (write! dir "g.edn" (str "{:nodes {:a {:image \"nginx:1.27\"} :b {:image 3} :c {:image \"registry.io/app/api\"}}"
+                                       " :boxes {:z {:image \"debian:12\" :components [:a]}}}")))
+      (let [g (graph-of)]
+        (is (= [] (:warnings g)))
+        (is (= "nginx:1.27" (get-in g [:nodes :a :attrs :image])))
+        (is (every? (fn [n] (nil? (:picture n))) (vals (:nodes g))))))))
+
+(deftest a-ref-to-a-missing-video-warns
+  ;; an .edn that isn't there yet is created on following; a video can't be
+  (with-temp-dir*
+    (fn [dir]
+      (write! dir "there.webm" (byte-array [1]))
+      (serve! (write! dir "g.edn" (str "{:nodes {:a {:ref \"there.webm\"} :b {:ref \"gone.mp4\"} :c {:ref \"new.edn\"}}"
+                                       " :edges {[:a :b] {:ref \"gone.webm\"}} :boxes {:z {:ref \"../up.mp4\" :components [:c]}}}")))
+      (is (= #{"node \"b\": :ref \"gone.mp4\" not found"
+               "edge [a b]: :ref \"gone.webm\" not found"
+               "box \"z\": :ref \"../up.mp4\" leaves the served folder"}
+             (set (:warnings (graph-of))))))))
+
+(deftest a-changed-picture-changes-the-graphs-version
+  ;; so the page shows a picture written again without the graph changing
+  (with-temp-dir*
+    (fn [dir]
+      (let [version #(get (json/parse-string (:body (serve/handler {:uri "/api/version"}))) "mtime")]
+        (write! dir "a.png" (byte-array [1]))
+        (serve! (write! dir "g.edn" "{:nodes {:a {:image \"a.png\"}} :steps [{:name \"s\" :edits [[[:nodes :b] :+ {:image \"b.png\"}]]}]}"))
+        (let [v0 (version)]
+          (is (= v0 (version)))
+          (write! dir "a.png" (byte-array [1 2]))
+          (let [v1 (version)]
+            (is (not= v0 v1))
+            (write! dir "b.png" (byte-array [1]))
+            (is (not= v1 (version)) "one only a step shows too")))))))
+
+(deftest a-comparison-keeps-its-nodes-pictures
+  (with-temp-dir*
+    (fn [dir]
+      (write! dir "a.png" (byte-array [1]))
+      (write! dir "b.png" (byte-array [1]))
+      (write! dir "g-next.edn" "{:nodes {:x {:image \"b.png\"}}}")
+      (serve! (write! dir "g.edn" "{:nodes {:x {:image \"a.png\"} :y {:image \"a.png\"}}}"))
+      (let [g (graph-of "compare=next")]
+        (is (= "b.png" (get-in g [:nodes :x :picture :path])))
+        (is (= "modified" (get-in g [:nodes :x :diff])))
+        (is (= "a.png" (get-in g [:nodes :y :picture :path])) "a removed node's too")))))

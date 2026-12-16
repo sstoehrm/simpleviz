@@ -10,6 +10,20 @@
   [path]
   (str/ends-with? (str/lower-case (str path)) ".md"))
 
+(defn- ends-with-any? [path exts]
+  (let [low (str/lower-case (str path))]
+    (boolean (some (fn [ext] (str/ends-with? low ext)) exts))))
+
+(defn video-path?
+  "Does `path` name a video the page plays (.mp4, .webm, any case)?"
+  [path]
+  (ends-with-any? path [".mp4" ".webm"]))
+
+(defn picture-path?
+  "Does `path` name a picture file the page shows (any case)?"
+  [path]
+  (ends-with-any? path [".png" ".svg" ".jpg" ".jpeg" ".gif" ".webp"]))
+
 (defn resolve-ref
   "The root-relative path a `ref` on the file `current` (itself
   root-relative) points to, with `.`/`..`/empty segments collapsed; nil

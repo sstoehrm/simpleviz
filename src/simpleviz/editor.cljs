@@ -1,6 +1,6 @@
 (ns simpleviz.editor
   (:require [mdlinks :as mdlinks]
-            [paths :refer [md-path? resolve-ref]]))
+            [paths :refer [md-path? resolve-ref video-path?]]))
 
 ;; Pure op-payload builders — the DOM-facing code in app.cljs stays thin.
 
@@ -480,13 +480,13 @@
 
 (defn doc-kind
   "What the page shows for root-relative `path`: \"md\" for an .md file
-  (any case), else \"graph\"."
+  (any case), \"video\" for one it plays, else \"graph\"."
   [path]
-  (if (md-path? path) "md" "graph"))
+  (cond (md-path? path) "md" (video-path? path) "video" :else "graph"))
 
 (defn link-target
   "Where following markdown link destination `dest` in the md file at
-  `md-path` leads: {:path root-relative :kind \"md\"|\"graph\"}, or
+  `md-path` leads: {:path root-relative :kind \"md\"|\"graph\"|\"video\"}, or
   {:error msg} when it climbs above the served folder."
   [md-path dest]
   (let [p (resolve-ref md-path dest)]

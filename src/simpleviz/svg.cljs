@@ -121,11 +121,12 @@
   fns): the settable fillStyle, strokeStyle, lineWidth, font, textAlign
   and globalAlpha, and beginPath, moveTo, lineTo, arc, rect, roundRect
   (positive size, one radius), closePath, fill, stroke, fillText,
-  strokeText, measureText, setLineDash, save, restore, translate and
+  strokeText, drawImage (image, x, y, w, h), measureText, setLineDash, save, restore, translate and
   rotate (translate/rotate only, so the transform stays rigid; text
   drawn under a rotation turns with it). Each
-  fill, stroke, fillText and strokeText records an SVG element with the
-  paint state of that moment; a stroke right after a fill of the same
+  fill, stroke, fillText, strokeText and drawImage records an SVG element
+  with the paint state of that moment, an image by its src — a data: URL
+  keeps the document whole on its own; a stroke right after a fill of the same
   opaque path joins the fill's element. measure is (fn [text font] width),
   as canvas/measure."
   [measure]
@@ -210,6 +211,12 @@
                                            ["stroke-width" (:stroke-width s)]
                                            ["stroke-linejoin" "round"]
                                            ["stroke-dasharray" (:dash s)]]))))
+      :drawImage (fn [img x y w h]
+                   (let [[px py] (xf (:m st) x y)]
+                     (.push out (str "<image" (attrs [["x" (round2 px)] ["y" (round2 py)]
+                                                      ["width" (round2 w)] ["height" (round2 h)]
+                                                      ["href" (.-src img)] ["opacity" (opacity rec)]])
+                                     "/>"))))
       :measureText (fn [txt] {:width (measure txt (:font rec))})
       :setLineDash (fn [segments] (assoc! st :dash (vec segments)))
       :save (fn [] (.push (:stack st) [(:m st) (:dash st) (mapv (fn [k] (get rec k)) PROPS)]))

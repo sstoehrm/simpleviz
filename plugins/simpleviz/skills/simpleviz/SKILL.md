@@ -146,7 +146,11 @@ Attributes simpleviz reads:
 - `:ref "sub/other.edn"` on a node, box or edge links another graph (or an
   md file). The node gets a double border; "follow ref" in the page opens
   it with a trail back, in a comparison into the referenced file's own
-  comparison.
+  comparison. A `:ref` to a video (`.mp4`, `.webm`) plays it.
+- `:image "img/logo.png"` on a node shows that picture in it, at most
+  220 × 160 px: `.png` `.svg` `.jpg` `.jpeg` `.gif` `.webp`, a file of the
+  served folder, not a web URL. Other values (`"nginx:1.27"`) are ordinary
+  attributes.
 - `:md-ref "docs/specs/api.md"` on a node or box names the md file that
   describes it (spec, ADR, notes); set it when such a doc exists. `.md`
   only. The element gets a dotted border and the page can edit the doc —
@@ -198,7 +202,7 @@ Attributes simpleviz reads:
   union graph (`:diff` per element). Use it to show a sequence (a migration, a request's
   path); a single proposed change is still a fork and compare.
 
-Paths in `:ref`, `:md-ref`, `:pair` and md links are relative to the file
+Paths in `:ref`, `:md-ref`, `:pair`, `:image` and md links are relative to the file
 they are in and never reach above the served folder.
 
 ## Md files
@@ -216,7 +220,9 @@ its language is highlighted: `clojure`/`edn`, `bash`/`sh`, `python`,
   `[text](other.md)`, `![x](diagram.png)`, reference links. A graph opens
   to the right of the text; an md file opens in its place. Images: `.png`
   `.svg` `.jpg` `.jpeg` `.gif` `.webp` of the served folder, or a web URL;
-  an exported graph also opens beside the text on a click.
+  an exported graph also opens beside the text on a click. A video
+  (`.mp4` `.webm`) plays: `![x](clip.mp4)` in the text, `[x](clip.mp4)`
+  over the page.
 - `?compare=<suffix>` on a link to a graph (`[the change](sub/api.edn?compare=next)`,
   also after a slide's `>`) shows it compared with its fork `sub/api-next.edn`, as
   `simpleviz sub/api.edn next` would. Refs followed inside stay compared;
@@ -253,7 +259,7 @@ the platform team
   is a centered title slide unless it has a `>` link. Empty slides are
   dropped.
 - A slide whose first line is `> [text](path)` shows that graph (`.edn`,
-  or an exported `.png`/`.svg`), md file or picture (`> ![alt](pic.png)`)
+  or an exported `.png`/`.svg`), md file, picture (`> ![alt](pic.png)`) or video
   to the right of its text — the slide's other lines. Only a `>` line
   that is just that one link, with no `>` line right after it, counts;
   any other is a quote. `>>` works too.

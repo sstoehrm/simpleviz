@@ -171,3 +171,10 @@
   (is (not (fork/valid-suffix? "-v2")))
   (is (not (fork/valid-suffix? "")))
   (is (not (fork/valid-suffix? nil))))
+
+(deftest closure-skips-videos-quietly
+  ;; a video has no fork: both sides of a comparison name the same file
+  (let [warnings (atom [])]
+    (is (= ["g.edn"] (fork/closure "g.edn" {"g.edn" "{:nodes {:a {:ref \"clip.MP4\" :image \"a.png\"}}}"}
+                                   #(swap! warnings conj %))))
+    (is (= [] @warnings))))

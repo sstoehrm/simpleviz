@@ -355,6 +355,32 @@
                  (.stroke ctx))
       nil)))
 
+(defn- draw-corner-disc
+  "The small disc a node's corner mark sits in, centred on cx, cy."
+  [ctx cx cy color]
+  (.beginPath ctx)
+  (.arc ctx cx cy 7 0 (* 2 js/Math.PI))
+  (set! (.-fillStyle ctx) (:node-fill @palette))
+  (.fill ctx)
+  (set! (.-strokeStyle ctx) color)
+  (set! (.-lineWidth ctx) 1)
+  (.stroke ctx)
+  (set! (.-fillStyle ctx) color))
+
+(defn- draw-video-mark
+  "▶ on the node's bottom-right corner: its :ref is a video. A path, not
+  the character, which some fonts draw as an emoji."
+  [ctx item]
+  (let [cx (+ (:x item) (:w item))
+        cy (+ (:y item) (:h item))]
+    (draw-corner-disc ctx cx cy (:sub @palette))
+    (.beginPath ctx)
+    (.moveTo ctx (- cx 2) (- cy 3.5))
+    (.lineTo ctx (+ cx 4) cy)
+    (.lineTo ctx (- cx 2) (+ cy 3.5))
+    (.closePath ctx)
+    (.fill ctx)))
+
 (defn- draw-pair-mark
   "⇄ on the item's bottom-left corner: it has pairs (in either
   direction); drawn in the blocked-state red when one is broken."
@@ -362,16 +388,9 @@
   (let [cx (:x item)
         cy (+ (:y item) (:h item))
         c (if (:pair-problem? item) (:state-blocked @palette) (:sub @palette))]
-    (.beginPath ctx)
-    (.arc ctx cx cy 7 0 (* 2 js/Math.PI))
-    (set! (.-fillStyle ctx) (:node-fill @palette))
-    (.fill ctx)
-    (set! (.-strokeStyle ctx) c)
-    (set! (.-lineWidth ctx) 1)
-    (.stroke ctx)
+    (draw-corner-disc ctx cx cy c)
     (set! (.-textAlign ctx) "center")
     (set! (.-font ctx) "10px system-ui, sans-serif")
-    (set! (.-fillStyle ctx) c)
     (.fillText ctx "⇄" cx (+ cy 3.5))))
 
 (defn- ellipse-arc!
@@ -406,8 +425,10 @@
 
 (defn- draw-node [ctx item sel? text?]
   (let [db? (:database? item)
-        ;; a cylinder's text sits under its lid
-        dy (if db? (+ scene/DB-RIM 4) 0)]
+        pic (:picture item)
+        ;; a cylinder's content sits under its lid, the text under the picture
+        top (if db? (+ scene/DB-RIM 4) 0)
+        dy (+ top (if (some? pic) (+ scene/PIC-GAP (:h pic)) 0))]
     (if db?
       (cylinder-path ctx (:x item) (:y item) (:w item) (:h item) scene/DB-RIM)
       (rounded-rect ctx (:x item) (:y item) (:w item) (:h item) 6))
@@ -427,8 +448,15 @@
       (set! (.-strokeStyle ctx) (if sel? (:accent @palette) (:sub @palette)))
       (set! (.-lineWidth ctx) 1)
       (.stroke ctx))
+    (when (some? pic)
+      ;; a photo is drawn far below its own size: smoothly
+      (set! (.-imageSmoothingQuality ctx) "high")
+      (.drawImage ctx (:img pic) (+ (:x item) (/ (- (:w item) (:w pic)) 2)) (+ (:y item) top scene/PIC-GAP)
+                  (:w pic) (:h pic)))
     (when (and text? (some? (:state item)))
       (draw-state-mark ctx item))
+    (when (and text? (:video? item))
+      (draw-video-mark ctx item))
     (when (and text? (:pair? item))
       (draw-pair-mark ctx item))
     (when text?
@@ -662,7 +690,7 @@
                            :sources sources})))
 
 ;; the panels over the canvas: wheel and drag there are theirs, not pan/zoom
-(def ^:private panels "#details, #md-panel, #banner, #collapsed-panel, #top-right, #diff-legend, #side-bar")
+(def ^:private panels "#player, #details, #md-panel, #banner, #collapsed-panel, #top-right, #diff-legend, #side-bar")
 
 (defn setup-pan-zoom! [wrap]
   (.addEventListener wrap "wheel"

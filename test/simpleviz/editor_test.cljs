@@ -740,12 +740,14 @@
       (assert/equal (count (chord-menu "box" ["f" "p"] all many)) 9)
       (assert/ok (nil? (chord-action "box" ["f" "p" "0"] many))))))
 
-(test "doc-kind: .md in any case is an md page, everything else a graph"
+(test "doc-kind: .md in any case is an md page, a video a video, everything else a graph"
   (fn []
     (assert/equal (doc-kind "notes.md") "md")
     (assert/equal (doc-kind "a/B.MD") "md")
     (assert/equal (doc-kind "g.edn") "graph")
     (assert/equal (doc-kind "x.png") "graph")
+    (assert/equal (doc-kind "a/Clip.MP4") "video")
+    (assert/equal (doc-kind "a/clip.webm") "video")
     (assert/equal (doc-kind nil) "graph")))
 
 (test "link-target resolves against the md file holding the link"

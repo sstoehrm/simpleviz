@@ -379,3 +379,19 @@
       (assert/equal (:height l1) 14)
       (assert/equal (:width l1) (+ (measure "only text" nil) 4))
       (assert/equal l2 nil "blank text adds no label"))))
+
+(test "a node's picture makes it taller, and wider when it needs to be"
+  (fn []
+    (let [pic (fn [w h] {:picture {:path "a.png" :w w :h h}})
+          g (graph {:nodes {"a" (merge (node "a") (pic 100 50))
+                            "big" (merge (node "big") (pic 2200 1100))
+                            "db" (merge (node "db" "database") (pic 100 50))
+                            ;; not loaded: no size, no room
+                            "gone" (merge (node "gone") {:picture {:path "x.png"}})}})
+          elk (to-elk g measure)
+          size (fn [id] (let [c (first (filterv (fn [c] (= (:id c) id)) (:children elk)))] [(:width c) (:height c)]))]
+      ;; 30 for the name, the picture and 8 above it
+      (assert/deepEqual (size "n:a") [124 88])
+      (assert/deepEqual (size "n:big") [244 148] "scaled down to fit 220 x 160")
+      (assert/deepEqual (size "n:db") [124 114])
+      (assert/deepEqual (size "n:gone") [52 30]))))

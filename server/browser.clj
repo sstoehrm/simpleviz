@@ -274,6 +274,9 @@
     (try
       (when (= format "pdf")
         (set-viewport! page slide-size))
+      ;; the page leaves the files sketches sync to alone
+      (page-call page "Page.addScriptToEvaluateOnNewDocument" {:source "window.simplevizExporting = true"}
+                 page-timeout-ms "the page")
       (navigate! page page-url)
       (let [r (evaluate page (str "window.simplevizExport("
                                   (json/generate-string {:format format :theme theme}) ")")

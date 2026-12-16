@@ -27,7 +27,8 @@ The [Diagrams](diagrams.md#data-format) example shows every attribute simpleviz 
 - `:ref` links the element to another graph file (see
   [Following refs](#following-refs)). A node with a ref gets a double border.
   A `:ref` to a video plays it, and `:image` shows a picture in a node (see
-  [Pictures and videos](#pictures-and-videos)).
+  [Pictures and videos](#pictures-and-videos)). `:sketch` is a drawing in
+  the node (see [Sketches](#sketches)).
 - `:md-ref` names a markdown doc that describes a node or box (a spec, an
   ADR, notes), as a path relative to the file, `.md` only. It draws a
   dotted border, and "open md" (`f m`) edits the doc (see
@@ -170,6 +171,7 @@ options pop out the same way.
 | `c n` | box | turn it into a node of the same id; what it held moves beside it, into the box it was in, each connected to it by a new edge (unless one is there) |
 | `a e` | node, box | add edge (click the other endpoint, then name it or leave it empty) |
 | `a b` | node / box | add to a box / add a box as member (click it); it leaves the box it was in |
+| `a s` | node | open its sketch, a new one when it has none (see [Sketches](#sketches)) |
 | `a n` | box | add a node as member (click it); it leaves the box it was in |
 | `r n` | box | remove node (click a member; it moves to the enclosing box or out) |
 | `r b` | node | remove from box (it moves to the enclosing box or out) |
@@ -749,6 +751,57 @@ In `examples/demo.edn` the API node refs `api/internals.edn`, whose
 - An md page plays videos too: `![a tour](clips/tour.mp4)` in the text,
   `[a tour](clips/tour.mp4)` over the page, and a slide's
   `> [a tour](clips/tour.mp4)` beside it.
+
+## Sketches
+
+A node can hold a drawing. Select it and press `a s` (add ▸ sketch), or
+double-click the sketch of a node that has one: it opens large over the
+page, and the node shows it above its name.
+
+- Tools: select (`v`), rectangle (`r`), ellipse (`o`), line (`l`), arrow
+  (`a`), text (`t`), pen (`p`) and picture (`i`), a picture file of the
+  served folder.
+- With select, drag an object to move it and its handles to resize it;
+  Shift keeps its proportions. Arrow keys nudge it, by 10 with Shift. `d`
+  duplicates, `]` and `[` bring it to the front and the back, Delete
+  removes. Double-click a shape or a label to type into it.
+- Every change is saved to the graph file, which rewrites the `:sketch`:
+  comments inside it are lost. Ctrl+Z in the sketch undoes
+  what you changed since you opened it. Esc closes it.
+- **Size** is the pixels the sketch takes in the node: squares from 16 × 16
+  to 256 × 256 and a few rectangles. In the file, any `:sketch-size
+  [width height]` from 8 to 1024 works. The drawing keeps its place when
+  the size changes; what no longer fits the page is cut off, and shows
+  dimmed in the editor.
+- **Sync to** names a `.png` or `.svg`, relative to the graph's file, that
+  the sketch is written to whenever it changes, at that size and without a
+  background. It is the node's `:sync`. Your browser draws it, so the file
+  follows while the graph is open in the page; `simpleviz export` doesn't
+  write it. A picture that is there already and wasn't written this way is
+  never overwritten, nor is the one of another graph: a fork served on its
+  own warns until you name another file.
+
+In the file:
+
+    {:nodes {:login {:name "Login page"
+                     :sketch-size [240 180]
+                     :sync "img/login.png"
+                     :sketch [{:shape :rect :at [20 20] :size [360 260] :text "Log in"}
+                              {:shape :arrow :from [40 60] :to [120 60] :color "#1971c2"}
+                              {:shape :text :at [30 240] :text "v2" :font-size 20}
+                              {:shape :image :src "img/logo.svg" :at [300 40] :size [60 60]}
+                              {:shape :pen :points [[40 200] [60 190] [80 205]]}]}}}
+
+The longer side of the page is 400 units, whatever the size in pixels, and
+later objects cover earlier ones. `:rect`, `:ellipse`, `:line` and
+`:arrow` (`:from`, `:to`), `:text`, `:pen` and `:image` are the shapes;
+all but `:image` take a `:color`, and `:fill true` tints a rectangle or
+ellipse. An object that can't be drawn is a warning.
+
+At a step, the sketch is that step's; `:sync` writes the one of the file as
+written. In a comparison, and in a graph served from a PNG or SVG, a
+sketch can be looked at but not changed, and nothing syncs. `tar` packs
+the pictures in it.
 
 ## Pairs
 

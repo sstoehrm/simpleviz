@@ -49,8 +49,8 @@ own — [40-second video](docs/assets/whats-new-0.47.mp4)
 - [Documents](docs/documents.md) — md files rendered, edited in place
   (vi keys if you want them), linked to graphs and to each other.
 - [Diagrams](docs/diagrams.md) — nodes, edges and nested boxes from an
-  EDN file, laid out for you; inspect, edit, compare forks, follow refs,
-  export PNG or SVG.
+  EDN file, laid out for you; inspect, edit, sketch in a node, compare
+  forks, follow refs, export PNG or SVG.
 - [Tables](docs/tables.md) — GitHub tables in md files that calculate:
   formulas in cells, formats and colours, over the table or a CSV, JSON
   or EDN file.

@@ -1,5 +1,6 @@
 (ns simpleviz.scene
   (:require [paths :refer [video-path?]]
+            [sketch]
             [simpleviz.editor :refer [ref-of]]))
 
 ;; layout + graph + type-color slots -> flat, back-to-front draw list with absolute
@@ -79,13 +80,16 @@
 (def PIC-GAP 8)
 
 (defn picture-size
-  "The {:w :h} node `n` draws its picture at, nil without a loaded one
-  (:picture {:w :h} its own size)."
+  "The {:w :h} node `n` draws its sketch at, else its picture; nil
+  without either or before the picture (:picture {:w :h} its own size)
+  is loaded."
   [n]
   (let [{:keys [w h]} (or (:picture n) {})]
+    (if (some? (sketch/objects (or (:attrs n) {})))
+      (let [[w h] (sketch/size (:attrs n))] {:w w :h h})
     (when (and (some? w) (some? h) (pos? w) (pos? h))
       (let [k (js/Math.min 1 (/ PIC-W w) (/ PIC-H h))]
-        {:w (* k w) :h (* k h)}))))
+        {:w (* k w) :h (* k h)})))))
 
 (defn picture-height
   "The room node `n`'s picture takes above its name, 0 without one."
@@ -214,8 +218,11 @@
                                     :attrs (:attrs node)
                                     :ref? (some? (ref-of node))
                                     :video? (video-path? (ref-of node))
-                                    :picture (when-let [s (picture-size node)]
-                                               (assoc s :img (:img (:picture node))))
+                                    :sketch (when-let [objs (sketch/objects (or (:attrs node) {}))]
+                                              (assoc (picture-size node) :objs objs :pictures (or (:pictures node) {})))
+                                    :picture (when (nil? (sketch/objects (or (:attrs node) {})))
+                                               (when-let [s (picture-size node)]
+                                                 (assoc s :img (:img (:picture node)))))
                                     :md-ref? (some? (ref-of node :md-ref))
                                     :text-lines (text-lines (:text (:attrs node)) (or measure naive-measure))
                                     :database? (database? (:type node))

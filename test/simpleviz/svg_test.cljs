@@ -21,6 +21,26 @@
                     (str "<path d=\"M16 20L104 20A6 6 0 0 1 110 26L110 54A6 6 0 0 1 104 60"
                          "L16 60A6 6 0 0 1 10 54L10 26A6 6 0 0 1 16 20Z\" fill=\"#fff\"/>")))))
 
+(test "clip keeps what follows inside the path, until restore"
+  (fn []
+    (let [r (rec)]
+      (.save r)
+      (.beginPath r)
+      (.rect r 0 0 10 10)
+      (.clip r)
+      (.beginPath r)
+      (.rect r 5 5 20 20)
+      (.fill r)
+      (.restore r)
+      (.beginPath r)
+      (.rect r 1 1 2 2)
+      (.fill r)
+      (assert/equal (svg/markup r)
+                    (str "<clipPath id=\"clip1\"><path d=\"M0 0L10 0L10 10L0 10Z\"/></clipPath>\n"
+                         "<g clip-path=\"url(#clip1)\">\n"
+                         "<path d=\"M5 5L25 5L25 25L5 25Z\" fill=\"#000\"/>\n</g>\n"
+                         "<path d=\"M1 1L3 1L3 3L1 3Z\" fill=\"#000\"/>")))))
+
 (test "roundRect shrinks a radius that doesn't fit, like canvas"
   (fn []
     (let [r (rec)]

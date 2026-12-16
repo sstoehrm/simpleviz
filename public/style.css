@@ -292,20 +292,53 @@ body:has(#print) :is(#canvas-wrap, #app) { position: static; }
 #present-leave:hover, #present-leave:focus-visible { opacity: 1; border-color: var(--accent); }
 
 /* a video over the page (a :ref or a link to one) */
-#player { position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center;
+:is(#player, #sketch) { position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center;
           background: rgb(0 0 0 / .6); cursor: default; }
-.player-box { display: flex; flex-direction: column; max-width: 92vw; max-height: 92vh; overflow: hidden;
+:is(.player-box, .sketch-box) { display: flex; flex-direction: column; max-width: 92vw; max-height: 92vh; overflow: hidden;
               background: var(--panel); color: var(--text); border: 1px solid var(--panel-border);
               border-radius: 8px; box-shadow: 0 4px 24px var(--shadow); }
 .player-bar { display: flex; align-items: center; gap: 12px; padding: 6px 8px 6px 12px; font-size: 12px; }
 .player-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
                font-family: ui-monospace, "Cascadia Mono", monospace; }
-#player-close { flex: none; border: 1px solid var(--panel-border); background: var(--panel); color: var(--text);
+:is(#player-close, .box-close) { flex: none; border: 1px solid var(--panel-border); background: var(--panel); color: var(--text);
                 border-radius: 6px; padding: 2px 8px; font-size: 14px; cursor: pointer; }
-#player-close:hover, #player-close:focus-visible { border-color: var(--accent); }
+:is(#player-close, .box-close):is(:hover, :focus-visible) { border-color: var(--accent); }
 .player-video { display: block; min-width: min(480px, 92vw); min-height: 0; max-width: 100%; max-height: calc(92vh - 40px);
                 background: #000; }
 .player-error { margin: 0; padding: 24px; color: var(--text-muted); font-size: 14px; }
+
+/* a node's sketch, open over the page (sketchpad) */
+.sketch-box { max-width: 94vw; max-height: 96vh; outline: none; }
+.sketch-tools { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 4px 12px 8px; font-size: 12px;
+                border-bottom: 1px solid var(--panel-divider); }
+.sketch-group { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.sketch-group label { color: var(--text-muted); margin-right: 6px; }
+.sketch-box :is(button, select, input) { font: inherit; border: 1px solid var(--panel-border); background: var(--panel);
+                                        color: var(--text); border-radius: 6px; padding: 3px 8px; }
+.sketch-box button { cursor: pointer; }
+.sketch-box button:hover:not(:disabled) { background: var(--hover); }
+.sketch-box button:disabled { opacity: .45; cursor: default; }
+.sketch-box button.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.sketch-box .swatch { width: 22px; height: 22px; padding: 0; }
+.sketch-box button.swatch:hover:not(:disabled) { opacity: .8; }
+#sketch-sync { width: 16em; }
+.sketch-note { margin: 0; padding: 6px 12px; font-size: 12px; white-space: pre-line; color: var(--text-strong);
+               background: var(--hover); border-bottom: 1px solid var(--panel-divider); }
+.sketch-stage { position: relative; align-self: center; container-type: inline-size; }
+#sketch-canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+#sketch-canvas:is(.tool-select, .ro) { cursor: default; }
+#sketch-canvas.tool-text { cursor: text; }
+.sketch-box #sketch-text { position: absolute; box-sizing: border-box; margin: 0; padding: 0; border: none; border-radius: 0;
+                           outline: 1px solid var(--accent); background: transparent; resize: none; overflow: hidden;
+                           line-height: 1.25; font-family: system-ui, sans-serif; white-space: pre-wrap; }
+.sketch-pictures { position: absolute; inset: 12px; display: flex; flex-direction: column; gap: 8px; padding: 10px;
+                   background: var(--panel); border: 1px solid var(--panel-border); border-radius: 8px;
+                   box-shadow: 0 4px 24px var(--shadow); font-size: 12px; }
+.sketch-picture-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; overflow: auto; }
+.sketch-picture-list p { grid-column: 1 / -1; color: var(--text-muted); }
+.sketch-picture-list button { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; }
+.sketch-picture-list img { width: 100%; height: 72px; object-fit: contain; }
+.sketch-picture-list span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* beside the md page: the graph's bar, or where one will show */
 #side-bar { position: fixed; top: 60px; right: 12px; z-index: 6; max-width: 50vw;

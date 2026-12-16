@@ -2471,3 +2471,147 @@
         (is (= "b.png" (get-in g [:nodes :x :picture :path])))
         (is (= "modified" (get-in g [:nodes :x :diff])))
         (is (= "a.png" (get-in g [:nodes :y :picture :path])) "a removed node's too")))))
+
+;; --- sketches ------------------------------------------------------------
+
+(deftest a-sketchs-pictures-come-with-their-paths-and-versions
+  (with-temp-dir*
+    (fn [dir]
+      (write! dir "img/a.png" (byte-array [1 2 3]))
+      (serve! (write! dir "g.edn" (str "{:nodes {:a {:sketch [{:shape :image :src \"img/a.png\" :at [0 0] :size [9 9]}"
+                                       " {:shape :image :src \"img/gone.png\" :at [0 0] :size [9 9]}]}}}")))
+      (let [g (graph-of)
+            v0 (:body (serve/handler {:uri "/api/version"}))]
+        (is (= "img/a.png" (get-in g [:nodes :a :pictures :img/a.png :path])))
+        (is (= ["node \"a\": :sketch picture \"img/gone.png\" not found"] (:warnings g)))
+        (write! dir "img/a.png" (byte-array [1 2 3 4]))
+        (is (not= v0 (:body (serve/handler {:uri "/api/version"}))) "a changed picture is news")))))
+
+(defn- svg-with [v] (str "<?xml version=\"1.0\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\">"
+                         "<metadata xmlns:simpleviz=\"https://github.com/sstoehrm/simpleviz\">"
+                         "<simpleviz:source key=\"simpleviz-sketch\">" v "</simpleviz:source></metadata></svg>"))
+
+(defn- sync! [m]
+  (let [resp (serve/handler {:uri "/api/sketch" :request-method :post
+                             :headers {"content-type" "application/json"}
+                             :body (java.io.ByteArrayInputStream.
+                                    (.getBytes (json/generate-string
+                                                (update m :data (fn [^String s] (.encodeToString (java.util.Base64/getEncoder) (.getBytes s "UTF-8"))))) "UTF-8"))})]
+    (json/parse-string (:body resp) true)))
+
+(defn- due [g id] (get-in g [:nodes id :sync-due]))
+
+(def ^:private synced "{:nodes {:a {:sketch [{:shape :rect :at [0 0] :size [9 9]}] :sketch-size [64 64] :sync \"img/a.svg\"}}}")
+
+(deftest a-synced-sketch-is-due-until-its-file-holds-it
+  (with-temp-dir*
+    (fn [dir]
+      (let [path (write! dir "g.edn" synced)
+            _ (serve! path)
+            {:keys [v] :as d} (due (graph-of) :a)]
+        (is (= "svg" (:format d)))
+        (is (= {:ok true} (sync! {:id "a" :v v :data (svg-with v)})))
+        (is (= (svg-with v) (slurp (str dir "/img/a.svg"))))
+        (is (nil? (due (graph-of) :a)) "up to date")
+        ;; any change of what it shows makes it due again
+        (spit path (clojure.string/replace synced "[9 9]" "[8 9]"))
+        (let [v2 (:v (due (graph-of) :a))]
+          (is (and (some? v2) (not= v v2)))
+          (is (some? (:error (sync! {:id "a" :v v :data (svg-with v)}))) "drawn from the sketch as it was")
+          (is (= {:ok true} (sync! {:id "a" :v v2 :data (svg-with v2)}))))))))
+
+(deftest a-sync-goes-by-what-its-pictures-hold-not-by-their-age
+  ;; a fresh clone gives every file a new mtime
+  (with-temp-dir*
+    (fn [dir]
+      (let [pic (write! dir "p.png" (byte-array [1 2 3]))]
+        (serve! (write! dir "g.edn" "{:nodes {:a {:sketch [{:shape :image :src \"p.png\" :at [0 0] :size [9 9]}] :sync \"a.svg\"}}}"))
+        (let [v (:v (due (graph-of) :a))]
+          (is (= {:ok true} (sync! {:id "a" :v v :data (svg-with v)}))))
+        (.setLastModified (java.io.File. pic) 1000000000000)
+        (is (nil? (due (graph-of) :a)))
+        (write! dir "p.png" (byte-array [1 2 4]))
+        (is (some? (due (graph-of) :a)))))))
+
+(deftest a-fork-leaves-its-originals-synced-picture-alone
+  (with-temp-dir*
+    (fn [dir]
+      (let [orig (write! dir "g.edn" synced)
+            _ (serve! orig)
+            v (:v (due (graph-of) :a))
+            _ (sync! {:id "a" :v v :data (svg-with v)})
+            fork (write! dir "g-next.edn" (clojure.string/replace synced "[9 9]" "[8 9]"))]
+        (serve! fork)
+        (let [g (graph-of)]
+          (is (nil? (due g :a)))
+          (is (= ["node \"a\": :sync \"img/a.svg\" is written from the sketch in g.edn: name another file"] (:warnings g))))
+        ;; the graph renamed: its picture goes with it
+        (.delete (java.io.File. orig))
+        (is (some? (due (graph-of) :a)))))))
+
+(deftest a-graph-in-a-picture-syncs-nothing
+  (serve! "test/fixtures/embedded.png")
+  (is (clojure.string/includes? (str (:error (sync! {:id "a" :v "x" :data "x"}))) "read-only")))
+
+(deftest a-sync-never-overwrites-a-picture-it-did-not-write
+  (with-temp-dir*
+    (fn [dir]
+      (write! dir "img/a.svg" "<svg xmlns=\"http://www.w3.org/2000/svg\"/>")
+      (serve! (write! dir "g.edn" synced))
+      (let [g (graph-of)]
+        (is (nil? (due g :a)))
+        (is (= ["node \"a\": :sync \"img/a.svg\" is there already and no sketch of simpleviz's: delete it, or name another file"]
+               (:warnings g)))
+        (is (some? (:error (sync! {:id "a" :v "x" :data (svg-with "x")}))))
+        (is (= "<svg xmlns=\"http://www.w3.org/2000/svg\"/>" (slurp (str dir "/img/a.svg"))))))))
+
+(deftest what-is-posted-must-be-the-picture-asked-for
+  (with-temp-dir*
+    (fn [dir]
+      (serve! (write! dir "g.edn" synced))
+      (let [v (:v (due (graph-of) :a))]
+        (doseq [bad ["no picture" (svg-with "other")]]
+          (is (some? (:error (sync! {:id "a" :v v :data bad})))))
+        (is (not (.exists (java.io.File. dir "img/a.svg"))))))))
+
+(deftest a-sync-that-cannot-be-warns
+  (with-temp-dir*
+    (fn [dir]
+      (serve! (write! dir "s/g.edn" (str "{:nodes {:a {:sketch [] :sync \"../x.png\"} :b {:sketch [] :sync \"y.png\"}"
+                                         " :c {:sketch [] :sync \"y.png\"}}}")))
+      (let [g (graph-of)]
+        (is (= ["node \"a\": :sync \"../x.png\" leaves the served folder"
+                "node \"c\": :sync \"y.png\" is written by node \"b\" already"]
+               (:warnings g)))
+        (is (some? (due g :b)))
+        (is (nil? (due g :c)))))))
+
+(deftest a-comparison-syncs-nothing
+  (with-temp-dir*
+    (fn [dir]
+      (write! dir "g-next.edn" synced)
+      (serve! (write! dir "g.edn" synced) "next")
+      (is (nil? (due (graph-of) :a))))))
+
+(deftest sketches-showing-each-others-files-settle
+  ;; writing one must not make the other due, for ever
+  (with-temp-dir*
+    (fn [dir]
+      (serve! (write! dir "g.edn" (str "{:nodes {:a {:sketch [{:shape :image :src \"b.svg\" :at [0 0] :size [9 9]}] :sync \"a.svg\"}"
+                                       " :b {:sketch [{:shape :image :src \"a.svg\" :at [0 0] :size [9 9]}] :sync \"b.svg\"}}}")))
+      (dotimes [_ 2]
+        (doseq [id [:a :b]]
+          (when-let [v (:v (due (graph-of) id))] (sync! {:id (name id) :v v :data (svg-with v)}))))
+      (let [g (graph-of)]
+        (is (nil? (due g :a)))
+        (is (nil? (due g :b)))))))
+
+(deftest the-pictures-of-the-folder-are-listed-from-the-graph
+  (with-temp-dir*
+    (fn [dir]
+      (doseq [f ["a.png" "img/b.jpg" "sub/c.svg" ".hidden/x.png" "node_modules/y.png" "n.md"]] (write! dir f "x"))
+      (write! dir "sub/g.edn" "{}")
+      (serve! (write! dir "root.edn" "{}"))
+      (is (= {:files [{:path "a.png" :src "../a.png"} {:path "img/b.jpg" :src "../img/b.jpg"} {:path "sub/c.svg" :src "c.svg"}]
+              :truncated false}
+             (json/parse-string (:body (serve/handler {:uri "/api/pictures" :query-string "file=sub%2Fg.edn"})) true))))))

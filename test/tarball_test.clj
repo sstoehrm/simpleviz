@@ -160,6 +160,11 @@
     (is (thrown-with-msg? Exception #"too long" (tarball/write! (io/file root "o.tar") root [rel] "t")))
     (fs/delete-tree root)))
 
+(deftest a-graph-takes-the-pictures-in-its-sketches
+  (let [root (tree! {"g.edn" "{:nodes {:a {:sketch [{:shape :image :src \"img/a.png\" :at [0 0] :size [9 9]}]}}}" "img/a.png" "x"})]
+    (is (= [["g.edn" "img/a.png"] []] (files-of root "g.edn")))
+    (fs/delete-tree root)))
+
 (deftest a-graph-takes-its-node-images-and-videos
   (let [root (tree! {"g.edn" (str "{:nodes {:a {:image \"img/a.png\" :ref \"v.mp4\"} :b {:image \"nginx:1.27\"}}"
                                   " :steps [{:name \"s\" :edits [[[:nodes :c] :+ {:image \"img/c.jpg\"}]]}]}")

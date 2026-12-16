@@ -279,7 +279,7 @@
   [v]
   (not (or (vector? v) (map? v))))
 
-(defn- edn-text
+(defn edn-text
   "Recursive EDN printer for squint data (plain JS values post-JSON):
   strings quoted/escaped via pr-str, keys of maps rendered with a
   leading `:` (attrs maps are conventionally keyword-keyed), numbers
@@ -691,6 +691,7 @@
      [["a" "e"] (for-kinds elements ["add-edge" "add edge"])]
      [["a" "b"] {"node" ["add-to-box" "add to box"] "box" ["add-box-member" "add box"]}]
      [["a" "n"] {"box" ["add-node-member" "add node"]}]
+     [["a" "s"] {"node" ["sketch" "sketch"]}]
      [["n" "n" "n"] {"none" ["new-node" "new node"] "node" ["new-connected-node" "new connected node"]
                      "box" ["new-node-in-box" "new node inside"]}]
      [["n" "n" "b"] {"none" ["new-free-box" "new box"] "box" ["new-box-in-box" "new box inside"]}]

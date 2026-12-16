@@ -70,11 +70,15 @@
 (defn- stroke-attrs [rec dash]
   {:stroke (:strokeStyle rec)
    :stroke-width (round2 (:lineWidth rec))
-   :dash (when (pos? (count dash)) (.join (mapv round2 dash) " "))})
+   :dash (when (pos? (count dash)) (.join (mapv round2 dash) " "))
+   ;; only when asked for: SVG's defaults are canvas's
+   :join (when (= "round" (:lineJoin rec)) "round")
+   :cap (when (= "round" (:lineCap rec)) "round")})
 
-(defn- path-el [{:keys [d fill stroke stroke-width dash opacity]}]
+(defn- path-el [{:keys [d fill stroke stroke-width dash join cap opacity]}]
   (str "<path" (attrs [["d" d] ["fill" fill] ["stroke" stroke] ["stroke-width" stroke-width]
-                       ["stroke-dasharray" dash] ["opacity" opacity]])
+                       ["stroke-dasharray" dash] ["stroke-linejoin" join] ["stroke-linecap" cap]
+                       ["opacity" opacity]])
        "/>"))
 
 (defn- parse-font
@@ -113,15 +117,16 @@
          ">" (esc txt) "</text>")))
 
 ;; canvas state that save/restore carry besides the transform and dash
-(def ^:private PROPS ["fillStyle" "strokeStyle" "lineWidth" "font" "textAlign" "globalAlpha"])
+(def ^:private PROPS ["fillStyle" "strokeStyle" "lineWidth" "font" "textAlign" "globalAlpha" "lineJoin" "lineCap"])
 
 (defn recorder
   "An object that stands in for a CanvasRenderingContext2D, implementing
   every member the painter uses (canvas/paint-items! and the draw-*
   fns): the settable fillStyle, strokeStyle, lineWidth, font, textAlign
-  and globalAlpha, and beginPath, moveTo, lineTo, arc, rect, roundRect
+  globalAlpha, lineJoin and lineCap, and beginPath, moveTo, lineTo, arc, rect, roundRect
   (positive size, one radius), closePath, fill, stroke, fillText,
-  strokeText, drawImage (image, x, y, w, h), measureText, setLineDash, save, restore, translate and
+  strokeText, drawImage (image, x, y, w, h), measureText, setLineDash, clip (what
+  follows, until the restore of the save before it), save, restore, translate and
   rotate (translate/rotate only, so the transform stays rigid; text
   drawn under a rotation turns with it). Each
   fill, stroke, fillText, strokeText and drawImage records an SVG element
@@ -132,9 +137,12 @@
   [measure]
   (let [out []
         st {:m [1 0 0 1 0 0] :stack [] :dash []
-            :d "" :cur nil :start nil :pending nil :last-fill nil}
+            :d "" :cur nil :start nil :pending nil :last-fill nil
+            ;; clips so far, and the groups they opened since the last save
+            :clips 0 :open 0}
         rec {:fillStyle "#000" :strokeStyle "#000" :lineWidth 1
              :font "10px sans-serif" :textAlign "start" :globalAlpha 1
+             :lineJoin "miter" :lineCap "butt"
              :svg-elements out}]
     (js/Object.assign
      rec
@@ -219,11 +227,20 @@
                                      "/>"))))
       :measureText (fn [txt] {:width (measure txt (:font rec))})
       :setLineDash (fn [segments] (assoc! st :dash (vec segments)))
-      :save (fn [] (.push (:stack st) [(:m st) (:dash st) (mapv (fn [k] (get rec k)) PROPS)]))
+      :clip (fn []
+              (let [id (str "clip" (inc (:clips st)))]
+                (.push out (str "<clipPath id=\"" id "\"><path" (attrs [["d" (:d st)]]) "/></clipPath>"))
+                (.push out (str "<g clip-path=\"url(#" id ")\">"))
+                (assoc! st :clips (inc (:clips st)) :open (inc (:open st)) :last-fill nil)))
+      :save (fn []
+              (.push (:stack st) [(:m st) (:dash st) (mapv (fn [k] (get rec k)) PROPS) (:open st)])
+              (assoc! st :open 0))
       :restore (fn []
                  (when-let [saved (.pop (:stack st))]
-                   (let [[m dash vals] saved]
-                     (assoc! st :m m :dash dash)
+                   (let [[m dash vals open] saved]
+                     (dotimes [_ (:open st)] (.push out "</g>"))
+                     (assoc! st :m m :dash dash :open open)
+                     (when (pos? (:clips st)) (assoc! st :last-fill nil))
                      (dotimes [i (count PROPS)]
                        (aset rec (nth PROPS i) (nth vals i))))))
       :translate (fn [tx ty]

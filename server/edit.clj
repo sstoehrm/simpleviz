@@ -126,15 +126,42 @@
   (let [path (path-of kloc)]
     (z/remove (at-path (z/remove (right-form kloc)) path))))
 
-(defn set-attr [text {:keys [section id attr value fallback]}]
-  (let [v (edn-value value fallback)
-        entry (entry-val (zroot text) section id)]
+(defn- put-attr [text section id attr v]
+  (let [entry (entry-val (zroot text) section id)]
     (z/root-string
      (if (nil? (z/sexpr entry))
        (z/replace entry {attr v})
        (if-let [av (find-val entry #(= % attr))]
          (z/replace av v)
          (-> entry (z/append-child attr) (z/append-child v)))))))
+
+(defn- flat-text
+  "A map as EDN on one line, as the files here are written: no commas."
+  [m]
+  (if (map? m)
+    (str "{" (str/join " " (mapcat (fn [[k v]] [(pr-str k) (pr-str v)]) m)) "}")
+    (pr-str m)))
+
+(defn- put-lines
+  "put-attr of the vector v with an element a line, under each other: a
+  mark goes in its place first, and tells the column."
+  [text section id attr v]
+  (let [mark "simpleviz.edit/here"
+        out (put-attr text section id attr (symbol mark))
+        i (str/index-of out mark)
+        col (- i (inc (or (str/last-index-of out "\n" i) -1)))]
+    (str (subs out 0 i)
+         "[" (str/join (str "\n" (str/join (repeat (inc col) " "))) (map flat-text v)) "]"
+         (subs out (+ i (count mark))))))
+
+(defn set-attr
+  "Attribute `attr` of element `id` set to the EDN text `value`; a
+  node's :sketch gets a line per object."
+  [text {:keys [section id attr value fallback]}]
+  (let [v (edn-value value fallback)]
+    (if (and (= attr :sketch) (vector? v))
+      (put-lines text section id attr v)
+      (put-attr text section id attr v))))
 
 (defn del-attr [text {:keys [section id attr]}]
   (let [entry (entry-val (zroot text) section id)]

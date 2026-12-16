@@ -384,3 +384,17 @@
       (assert/ok (nil? (:picture (item {}))))
       (assert/equal (:video? (item {:attrs {:ref "a.mp4"}})) true)
       (assert/equal (:video? (item {:attrs {:ref "a.edn"}})) false))))
+
+(test "a node's sketch takes its :sketch-size, whatever it holds, instead of the picture"
+  (fn []
+    (assert/deepEqual (scene/picture-size {:attrs {:sketch [] :sketch-size [64 32]}}) {:w 64 :h 32})
+    (assert/deepEqual (scene/picture-size {:attrs {:sketch []} :picture {:w 9 :h 9}}) {:w 240 :h 180})
+    (assert/ok (nil? (scene/picture-size {:attrs {:sketch "see wiki"}})))
+    (let [objs [{:shape "rect" :at [0 0] :size [1 1]}]
+          n {:id "a" :name "a" :type "" :attrs {:sketch objs :sketch-size [64 32]} :pictures {"x.png" {:img "i"}}}
+          sc (scene/build-scene {:layout {:children [{:id "n:a" :x 0 :y 0 :width 88 :height 70}]}
+                                 :graph {:nodes {:a n} :edges [] :boxes-by-name {}}
+                                 :colors {:node {} :box {}}})
+          it (first (:items sc))]
+      (assert/deepEqual (:sketch it) {:objs objs :w 64 :h 32 :pictures {"x.png" {:img "i"}}})
+      (assert/ok (nil? (:picture it))))))

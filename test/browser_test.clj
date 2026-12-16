@@ -1211,3 +1211,88 @@
                  " on('ArrowRight'); await until(() => slide() === '3'); r['after-arrow'] = slide();"
                  " r.gone = (await until(() => $('.present-side-error'))).textContent; return r; })()")
             :extra {"clip.webm" (clip)})))))
+
+;; --- sketches ------------------------------------------------------------
+
+(def ^:private sketch-js
+  (str helpers-js
+       " const app = await import('./js/simpleviz/app.mjs'), cv = await import('./js/simpleviz/canvas.mjs');"
+       " const st = () => app.state.val; await until(() => st().scene);"
+       " const source = async () => (await fetch('api/source')).text();"
+       " const open = async id => { const i = st().scene.items.find(i => i.id === id), p = cv.to_screen(i.x + i.w / 2, i.y + 30);"
+       "  const c = $('#canvas'), q = c.getBoundingClientRect();"
+       "  c.dispatchEvent(new MouseEvent('dblclick', {clientX: q.left + p.x, clientY: q.top + p.y, bubbles: true}));"
+       "  return until(() => $('#sketch-canvas')); };"
+       ;; a drag through points of the page, which is 400 wide here
+       " const drag = (page, ...pts) => { const c = $('#sketch-canvas'), q = c.getBoundingClientRect(), a = cv.sketch_area(st().sketch.objs, page), k = q.width / a.w;"
+       "  const ev = (t, [x, y]) => c.dispatchEvent(new PointerEvent(t, {clientX: q.left + (x - a.x) * k, clientY: q.top + (y - a.y) * k, bubbles: true, pointerId: 1, button: 0}));"
+       "  ev('pointerdown', pts[0]); pts.slice(1).forEach(p => ev('pointermove', p)); ev('pointerup', pts[pts.length - 1]); };"))
+
+(deftest a-sketch-is-drawn-moved-and-undone
+  (with-real-browser
+    (is (= {:empty [] :drawn [10 20 100 50] :moved [40 60] :resized [160 90] :text true :undone [100 50] :closed true :size [88 102]}
+           (eval-on-served-page
+            path "g.edn" "{:nodes {:a {:name \"a\" :sketch [] :sketch-size [64 64]}}}"
+            (str "(async () => {" sketch-js " const P = [400, 400], r = {};"
+                 " const saved = async f => until(async () => f(await source()));"
+                 " const objs = () => st().sketch.objs;"
+                 " await open('n:a'); r.empty = objs();"
+                 " key('r'); drag(P, [10, 20], [60, 40], [110, 70]);"
+                 " r.drawn = await saved(s => s.includes(':shape :rect :at [10 20] :size [100 50]') && [...objs()[0].at, ...objs()[0].size]);"
+                 " drag(P, [50, 40], [60, 60], [80, 80]);"
+                 " r.moved = await saved(s => s.includes(':at [40 60]') && objs()[0].at);"
+                 " drag(P, [140, 110], [200, 150]);"
+                 " r.resized = await saved(s => s.includes(':size [160 90]') && objs()[0].size);"
+                 " const c = $('#sketch-canvas'), q = c.getBoundingClientRect(), k = q.width / 420;"
+                 " c.dispatchEvent(new MouseEvent('dblclick', {clientX: q.left + 110 * k, clientY: q.top + 110 * k, bubbles: true}));"
+                 " const t = await until(() => $('#sketch-text')); t.value = 'Log in'; t.dispatchEvent(new Event('input', {bubbles: true}));"
+                 " t.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}));"
+                 " r.text = await saved(s => s.includes(':text \"Log in\"'));"
+                 " const undo = () => document.dispatchEvent(new KeyboardEvent('keydown', {key: 'z', ctrlKey: true, bubbles: true}));"
+                 " undo(); undo(); await saved(s => !s.includes('Log in') && s.includes(':size [100 50]')); r.undone = await until(() => objs()[0].size[0] === 100 && objs()[0].size);"
+                 " key('Escape'); key('Escape'); r.closed = !!(await until(() => !$('#sketch')));"
+                 " const i = st().scene.items[0]; r.size = [i.w, i.h]; return r; })()"))))))
+
+(deftest a-synced-sketch-is-written-as-a-picture-and-follows
+  ;; drawn at its own size, shown by the node that names the file, and
+  ;; written again when the graph file changes
+  (with-real-browser
+    (is (= {:size [64 32] :red [224 49 49] :clear 0 :follows true :svg true}
+           (eval-on-served-page
+            path "g.edn" (str "{:nodes {:a {:sketch [{:shape :rect :at [0 53.125] :size [400 100] :color \"#e03131\"}] :sketch-size [64 32] :sync \"out/a.png\"}"
+                              " :b {:sketch [{:shape :rect :at [10 10] :size [40 40]}] :sync \"out/b.svg\"}"
+                              " :c {:image \"out/a.png\"}}}")
+            (str "(async () => {" sketch-js
+                 " const load = async () => { const resp = await fetch('api/file?path=out%2Fa.png'); if (!resp.ok) return null;"
+                 "  const b = await createImageBitmap(await resp.blob()), c = new OffscreenCanvas(b.width, b.height), x = c.getContext('2d'); x.drawImage(b, 0, 0);"
+                 "  return {size: [b.width, b.height], at: (px, py) => [...x.getImageData(px, py, 1, 1).data]}; };"
+                 " const p = await until(load), r = {size: p.size, clear: p.at(32, 28)[3]}; r.red = p.at(32, 8).slice(0, 3);"
+                 " await until(() => st().scene.items.some(i => i.id === 'n:c' && i.picture));"
+                 " const post = ops => fetch('api/edit', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({file: 'new', ops})});"
+                 " await post([{op: 'set-attr', section: 'nodes', id: 'a', attr: 'sketch', value: '[]', fallback: false}]);"
+                 " r.follows = !!(await until(async () => { const p = await load(); return p && p.at(32, 8)[3] === 0; }));"
+                 " r.svg = (await (await fetch('api/file?path=out%2Fb.svg')).text()).includes('stroke=');"
+                 " return r; })()"))))))
+
+(deftest an-export-writes-its-output-and-no-synced-sketch
+  (when-let [path (:path (browser/find-browser))]
+    (let [dir (fs/create-temp-dir {:prefix "sketch-export"})]
+      (try
+        (spit (str (fs/path dir "g.edn")) "{:nodes {:a {:sketch [{:shape :rect :at [0 0] :size [50 50] :color \"#e03131\"}] :sync \"a.png\"}}}")
+        (let [{:keys [exit err]} @(p/process ["bb" "--config" (str proc-util/repo-root "/bb.edn") "export" "g.edn" "out.svg"]
+                                                {:dir (str dir) :out :string :err :string :extra-env {"SIMPLEVIZ_BROWSER" path}})]
+          (is (= 0 exit) err)
+          (is (str/includes? (slurp (str (fs/path dir "out.svg"))) "#e03131"))
+          (is (not (fs/exists? (fs/path dir "a.png")))))
+        (finally (fs/delete-tree dir))))))
+
+(deftest a-sketch-in-a-comparison-is-only-looked-at
+  (with-real-browser
+    (is (= {:ro true :tools false :objs 1}
+           (eval-on-served-page
+            path "g.edn" "{:nodes {:a {:sketch [{:shape :rect :at [10 10] :size [300 200]}]}}}"
+            (str "(async () => {" sketch-js
+                 " await open('n:a'); key('Delete'); drag([400, 300], [50, 50], [90, 90]); await sleep(400);"
+                 " return {ro: st().sketch.ro, tools: !!$('.sketch-tools'), objs: st().sketch.objs.length}; })()")
+            :extra {"g-next.edn" "{:nodes {:a {:sketch [{:shape :rect :at [10 10] :size [300 200]}]} :b {}}}"}
+            :at "?compare=next")))))

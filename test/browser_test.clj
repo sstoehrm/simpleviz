@@ -158,7 +158,7 @@
   "Serve `file` (holding `text`) from a fresh folder, open it in the
   browser at `path` and evaluate `js` there; its value. The server keeps
   your choices in `home` (default: a fresh one), never in ~/.simpleviz.
-  `extra` maps more file names in the folder to their text; `size`
+  `extra` maps more file names in the folder to their text or bytes; `size`
   ({:width :height}) sets the window's, else the browser's default;
   `later`, when given, is called with the folder once the page is open,
   on another thread, so it can change files while `js` waits; `at`
@@ -169,7 +169,7 @@
         own-home (fs/create-temp-dir {:prefix "served-home"})
         port (proc-util/free-port)
         _ (spit (str (fs/path dir file)) text)
-        _ (doseq [[f t] extra] (spit (str (fs/path dir f)) t))
+        _ (doseq [[f t] extra] (io/copy t (io/file (str (fs/path dir f)))))
         srv (proc-util/start ["bb" "--config" (str proc-util/repo-root "/bb.edn") "serve" file
                               "--port" (str port)]
                              :dir dir
@@ -1097,3 +1097,117 @@
                   "         edge: !!back && back.includes('[:api :db] {:direction :->}'), asNode: !!asNode};"
                   "})()"))]
       (is (= {:first "n:api" :boxed true :asBox true :back true :edge true :asNode true} r)))))
+
+;; --- pictures in nodes, and videos ------------------------------------
+
+(defn- clip [] (fs/read-all-bytes "test/fixtures/clip.webm"))
+
+(defn- square-svg
+  "A picture of one color, w x h."
+  [color w h]
+  (str "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"" w "\" height=\"" h "\">"
+       "<rect width=\"100%\" height=\"100%\" fill=\"" color "\"/></svg>"))
+
+(def ^:private helpers-js
+  (str " const sleep = ms => new Promise(res => setTimeout(res, ms));"
+       " const until = async f => { for (let i = 0; i < 80; i++) { const v = await f(); if (v) return v; await sleep(100); } return null; };"
+       " const $ = s => document.querySelector(s);"
+       " const key = k => document.dispatchEvent(new KeyboardEvent('keydown', {key: k, bubbles: true}));"))
+
+(deftest a-node-shows-its-image-and-a-changed-one
+  ;; the picture sizes the node and is painted in it; written again, with
+  ;; the graph file untouched, the new one shows
+  (with-real-browser
+    (is (= {:size [60 40] :color [255 0 0] :after [100 80] :after-color [0 0 255] :svg true}
+           (eval-on-served-page
+            path "g.edn" "{:nodes {:a {:image \"pic.svg\"}}}"
+            (str "(async () => {" helpers-js
+                 " const app = await import('./js/simpleviz/app.mjs'), cv = await import('./js/simpleviz/canvas.mjs');"
+                 " const item = () => app.state.val.scene && app.state.val.scene.items.find(i => i.id === 'n:a');"
+                 " const size = () => item() && item().picture && [item().picture.w, item().picture.h];"
+                 " const color = async () => { await sleep(1000); const i = item(), c = document.getElementById('canvas');"
+                 "  const p = cv.to_screen(i.x + i.w / 2, i.y + 20), d = window.devicePixelRatio || 1;"
+                 "  return [...c.getContext('2d').getImageData(p.x * d, p.y * d, 1, 1).data].slice(0, 3); };"
+                 " const r = {}; r.size = await until(size); r.color = await color();"
+                 " r.svg = cv.export_svg(app.state.val.scene, []).includes('href=\"data:image/svg+xml;base64,');"
+                 " await fetch('api/create', {method: 'POST', headers: {'Content-Type': 'application/json'},"
+                 "  body: JSON.stringify({file: 'new', path: 'ready.edn'})});"
+                 " r.after = await until(() => { const s = size(); return s && s[0] === 100 && s; }); r['after-color'] = await color();"
+                 " return r; })()")
+            :extra {"pic.svg" (square-svg "#f00" 60 40)}
+            ;; once the page has seen the first picture, and says so
+            :later (fn [dir]
+                     (loop [tries 90]
+                       (when (and (pos? tries) (not (fs/exists? (fs/path dir "ready.edn"))))
+                         (Thread/sleep 100)
+                         (recur (dec tries))))
+                     (spit (str (fs/path dir "pic.svg")) (square-svg "#00f" 100 80))))))))
+
+(deftest an-image-the-browser-cannot-read-warns
+  (with-real-browser
+    (is (= {:picture false :warning true}
+           (eval-on-served-page
+            path "g.edn" "{:nodes {:a {:image \"pic.png\"}}}"
+            (str "(async () => {" helpers-js
+                 " const app = await import('./js/simpleviz/app.mjs');"
+                 " await until(() => app.state.val.scene);"
+                 " return {picture: !!app.state.val.scene.items[0].picture,"
+                 "  warning: $('#banner').textContent.includes('node \"a\": :image \"pic.png\" is not a picture the browser shows')}; })()")
+            :extra {"pic.png" "no picture"})))))
+
+(deftest following-a-ref-to-a-video-plays-it
+  ;; over the page, seekable (the server answers ranges), its keys its
+  ;; own; Esc closes it and the graph is as it was
+  (with-real-browser
+    (is (= {:src "api/file?path=clip.webm" :duration 3 :seeked 2 :focused true :chord nil :closed true
+            :query "" :gone "No such video, or not one the browser plays."}
+           (eval-on-served-page
+            path "g.edn" "{:nodes {:a {:ref \"clip.webm\"} :b {:ref \"gone.webm\"}}}"
+            (str "(async () => {" helpers-js
+                 " const app = await import('./js/simpleviz/app.mjs'), cv = await import('./js/simpleviz/canvas.mjs');"
+                 " await until(() => app.state.val.scene);"
+                 " const follow = async id => { const i = app.state.val.scene.items.find(i => i.id === id), p = cv.to_screen(i.x + i.w / 2, i.y + i.h / 2);"
+                 "  const c = $('#canvas'), q = c.getBoundingClientRect();"
+                 "  c.dispatchEvent(new MouseEvent('click', {clientX: q.left + p.x, clientY: q.top + p.y, bubbles: true}));"
+                 "  await until(() => app.state.val.selected && app.state.val.selected['elk-id'] === id); key('f'); key('r'); };"
+                 " const r = {}; await follow('n:a');"
+                 " const v = await until(() => { const v = $('#player video'); return v && v.readyState >= 1 && v; });"
+                 " r.src = v.getAttribute('src'); r.duration = Math.round(v.duration); r.focused = document.activeElement === v;"
+                 " v.pause(); v.currentTime = 2; await until(() => !v.seeking && v.readyState >= 2); r.seeked = Math.round(v.currentTime);"
+                 " key('f'); r.chord = app.state.val.chord || null;"
+                 " key('Escape'); r.closed = !!(await until(() => !$('#player'))); r.query = location.search;"
+                 " await follow('n:b'); r.gone = (await until(() => $('.player-error'))).textContent;"
+                 " return r; })()")
+            :extra {"clip.webm" (clip)})))))
+
+(deftest an-md-page-plays-videos
+  ;; ![..](x.webm) is the player in the text; a link opens it over the page
+  (with-real-browser
+    (is (= {:inline 3 :in-link false :player "api/file?path=clip.webm" :stayed true}
+           (eval-on-served-page
+            path "notes.md" "![a clip](clip.webm)\n\nOr [watch it](clip.webm).\n"
+            (str "(async () => {" helpers-js
+                 " const v = await until(() => { const v = $('#md-view video.md-video'); return v && v.readyState >= 1 && v; });"
+                 " const r = {inline: Math.round(v.duration), 'in-link': !!v.closest('a')};"
+                 " $('#md-view a.md-link').click();"
+                 " r.player = (await until(() => $('#player video'))).getAttribute('src');"
+                 " key('Escape'); await until(() => !$('#player')); r.stayed = !!$('#md-view') && location.search === '';"
+                 " return r; })()")
+            :extra {"clip.webm" (clip)})))))
+
+(deftest a-slide-shows-a-video-beside-it
+  ;; space on the video is its own, an arrow goes on
+  (with-real-browser
+    (is (= {:kind "video" :after-space "2" :after-arrow "3" :gone "gone.webm — no such video, or not one the browser plays"}
+           (eval-on-served-page
+            path "deck.md" "# T\n---\n> [clip](clip.webm)\n# A\n---\n> [gone](gone.webm)\n# B\n"
+            (str "(async () => {" helpers-js
+                 " const slide = () => new URLSearchParams(location.search).get('slide');"
+                 " (await until(() => $('.md-present'))).click(); await until(() => $('#present-slide')); key('ArrowRight');"
+                 " const v = await until(() => { const v = $('#present-side video'); return v && v.readyState >= 1 && v; });"
+                 " const r = {kind: $('#present-side').className}; v.focus();"
+                 " const on = k => v.dispatchEvent(new KeyboardEvent('keydown', {key: k, bubbles: true}));"
+                 " on(' '); await sleep(300); r['after-space'] = slide();"
+                 " on('ArrowRight'); await until(() => slide() === '3'); r['after-arrow'] = slide();"
+                 " r.gone = (await until(() => $('.present-side-error'))).textContent; return r; })()")
+            :extra {"clip.webm" (clip)})))))

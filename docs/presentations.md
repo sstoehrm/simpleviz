@@ -2,8 +2,8 @@
 
 Any md file is also a slide deck: Present (top right of the page) shows
 it one slide at a time. A line of just `---` starts the next slide; a
-slide whose first line is `>` and a link shows that graph, md file or
-picture to the right of its text:
+slide whose first line is `>` and a link shows that graph, md file,
+picture or video to the right of its text:
 
     ---
     # Payments

@@ -22,6 +22,8 @@ follow, so the same file reads right on GitHub:
 
 - A graph opens to the right of the text, live and editable; an md file
   opens in place of this one, and the trail at the top leads back.
+- `![x](clip.mp4)` plays a video (`.mp4`, `.webm`) in the text, a link to
+  one plays it over the page.
 - `?compare=next` shows the graph compared with its fork.
 - In the plain text, a » beside the line follows its link.
 - A link to a graph that isn't there yet offers to create it, empty or

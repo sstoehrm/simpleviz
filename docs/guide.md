@@ -26,6 +26,8 @@ The [Diagrams](diagrams.md#data-format) example shows every attribute simpleviz 
   disc with a check. Any other value is an ordinary attribute.
 - `:ref` links the element to another graph file (see
   [Following refs](#following-refs)). A node with a ref gets a double border.
+  A `:ref` to a video plays it, and `:image` shows a picture in a node (see
+  [Pictures and videos](#pictures-and-videos)).
 - `:md-ref` names a markdown doc that describes a node or box (a spec, an
   ADR, notes), as a path relative to the file, `.md` only. It draws a
   dotted border, and "open md" (`f m`) edits the doc (see
@@ -424,6 +426,8 @@ understand too:
 - An image shows as the picture: a `.png`, `.svg`, `.jpg`, `.jpeg`,
   `.gif` or `.webp` of the served folder, or a web URL. An exported
   graph is also its link: a click opens it beside the text.
+- A video (`.mp4` or `.webm`) written as an image, `![x](clip.mp4)`, plays
+  in the text; a plain link to one plays it over the page.
 - A line of just `---` is a horizontal rule, never the underline of a
   heading — in a presentation it starts the next slide.
 - In the plain text, each line with a followable link gets a » in the
@@ -619,8 +623,10 @@ line is `>` and a link shows the linked file to the right of its text:
   `---` inside a fenced code block is code.
 - `>` takes a graph (`.edn`, or an exported `.png` or `.svg`), an md
   file (shown rendered) or a picture (`.png`, `.svg`, `.jpg`, `.jpeg`,
-  `.gif`, `.webp` without simpleviz EDN in it) — `> [text](path)`, or
-  `> ![alt](pic.png)` for a picture. Being a link, it gets its » in Edit
+  `.gif`, `.webp` without simpleviz EDN in it) or a video (`.mp4`,
+  `.webm`) — `> [text](path)`, or `> ![alt](pic.png)` for a picture. A
+  video starts when you press play; space works once you clicked it. The
+  PDF shows its first frame. Being a link, it gets its » in Edit
   and `simpleviz check` reports it when broken. Only a line that is just
   that one link counts, and only when the next line doesn't go on with
   `>`; any other `>` line is a quote, as in markdown.
@@ -706,7 +712,8 @@ browser's back button.
 
 - Refs may use `..` but can't leave the folder of the file the server
   started with. They must point at an `.edn` file, an exported `.png` or
-  `.svg`, or an `.md` file (which opens as an md page).
+  `.svg`, an `.md` file (which opens as an md page), or a video (see
+  [Pictures and videos](#pictures-and-videos)).
 - Following a ref to a missing `.edn` file creates it as an empty graph,
   folders included. In a comparison, only the side picked by the old|new
   toggle is created.
@@ -716,6 +723,32 @@ browser's back button.
 
 In `examples/demo.edn` the API node refs `api/internals.edn`, whose
 "Demo overview" node refs back.
+
+## Pictures and videos
+
+    {:nodes {:shop {:name "Web shop" :image "img/shop.png"}
+             :tour {:name "Walkthrough" :ref "clips/tour.mp4"}}}
+
+- `:image` on a node shows that picture above its name: a `.png`, `.svg`,
+  `.jpg`, `.jpeg`, `.gif` (its first frame) or `.webp` file, by a path
+  relative to the graph's file, never above the served folder. It keeps
+  its own size up to 220 × 160 px and is scaled down to fit beyond that.
+- A picture written again shows at once. Exported PNGs and SVGs contain
+  the pictures, at full size, so large photos make large files. Opened
+  again as a graph, an export reads them from the folder it is in; an
+  exported comparison shows none.
+- Any other `:image` value, such as a container image (`"nginx:1.27"`), is
+  an ordinary attribute. A picture file that isn't there, a web address,
+  or a picture on a box or edge is a warning.
+- A `:ref` to an `.mp4` or `.webm` file marks the node with ▶, and "follow
+  ref" (`f r`) plays the video over the page. Esc, × or a click beside it
+  closes it. What plays depends on your browser: H.264 in `.mp4` works in
+  nearly all of them, though some Chromium builds leave it out.
+- A video isn't forked, and one that isn't there is a warning. It plays
+  where refs can be followed, so not from a graph beside a slide.
+- An md page plays videos too: `![a tour](clips/tour.mp4)` in the text,
+  `[a tour](clips/tour.mp4)` over the page, and a slide's
+  `> [a tour](clips/tour.mp4)` beside it.
 
 ## Pairs
 
@@ -821,10 +854,10 @@ archive. Unpacked anywhere, the file opens as it does here:
     simpleviz tar graph.edn graph.tar        # an uncompressed tar
     simpleviz tar talk.md --force            # replace an existing archive
 
-- A graph uses the files its `:ref`s and `:pair`s name, and an md file
-  the files its links and pictures name, its slides show beside them,
-  and its table and chart blocks read their data from. The search
-  follows each of those files in turn.
+- A graph uses the files its `:ref`s, `:pair`s and `:image`s name, and an
+  md file the files its links, pictures and videos name, its slides show
+  beside them, and its table and chart blocks read their data from. The
+  search follows each of those files in turn.
 - A link with `?compare=<suffix>` also packs the fork of the graph and
   of each file it refs.
 - Only files below the folder of the packed file go in. A link that

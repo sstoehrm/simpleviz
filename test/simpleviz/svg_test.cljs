@@ -285,3 +285,14 @@
         ;; (0, 4) turned by -90° lands 4 right of (100, 50)
         (assert/ok (.includes turned "x=\"104\" y=\"50\"") turned)
         (assert/ok (.includes turned "transform=\"rotate(-90 104 50)\"") turned)))))
+
+(test "drawImage is an image element holding the picture, moved by the transform"
+  (fn []
+    (let [r (rec)]
+      (.translate r 10 20)
+      (.drawImage r {:src "data:image/png;base64,AA=="} 1 2 30 40.126)
+      (set! (.-globalAlpha r) 0.45)
+      (.drawImage r {:src "data:image/svg+xml;base64,BB=="} 0 0 5 5)
+      (assert/equal (svg/markup r)
+                    (str "<image x=\"11\" y=\"22\" width=\"30\" height=\"40.13\" href=\"data:image/png;base64,AA==\"/>\n"
+                         "<image x=\"10\" y=\"20\" width=\"5\" height=\"5\" href=\"data:image/svg+xml;base64,BB==\" opacity=\"0.45\"/>")))))

@@ -25,7 +25,7 @@ sent to.
   GitHub's API for the latest release and downloads it from GitHub.
   GitHub's [privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)
   applies to those requests.
-- **An md page with a web image** (`![x](https://…)`) loads that image
+- **An md page with a web image or video** (`![x](https://…)`) loads it
   from its site, as any markdown viewer does; links open only when you
   click them.
 

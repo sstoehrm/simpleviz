@@ -365,3 +365,22 @@
           [lbl] (filterv (fn [it] (= (:kind it) "edge-label"))
                          (:items (build-scene {:layout l :graph graph :colors colors})))]
       (assert/equal (:text lbl) ""))))
+
+(test "picture-size fits a picture into the room a node has for it, never larger than it is"
+  (fn []
+    (assert/deepEqual (scene/picture-size {:picture {:w 100 :h 50}}) {:w 100 :h 50})
+    (assert/deepEqual (scene/picture-size {:picture {:w 440 :h 100}}) {:w 220 :h 50})
+    (assert/deepEqual (scene/picture-size {:picture {:w 320 :h 640}}) {:w 80 :h 160})
+    (assert/ok (nil? (scene/picture-size {:picture {:path "x.png"}})))
+    (assert/ok (nil? (scene/picture-size {})))))
+
+(test "a node item carries its picture as drawn, and says when its ref is a video"
+  (fn []
+    (let [item (fn [n] (first (:items (build-scene {:layout {:width 9 :height 9 :children [{:id "n:a" :x 0 :y 0 :width 9 :height 9}]}
+                                                    :graph {:nodes {"a" (merge {:id "a" :name "a" :type "" :attrs {}} n)} :edges [] :boxes-by-name {}}
+                                                    :colors {:node {} :box {}}}))))
+          img {:src "data:x"}]
+      (assert/deepEqual (:picture (item {:picture {:path "a.png" :w 440 :h 100 :img img}})) {:img img :w 220 :h 50})
+      (assert/ok (nil? (:picture (item {}))))
+      (assert/equal (:video? (item {:attrs {:ref "a.mp4"}})) true)
+      (assert/equal (:video? (item {:attrs {:ref "a.edn"}})) false))))

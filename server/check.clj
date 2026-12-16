@@ -1,6 +1,7 @@
 (ns check
   "simpleviz check: what the page's banners would show for one graph
-  file — its parse error or its validation warnings, pairs included —
+  file — its parse error or its validation warnings, pairs and node
+  images included —
   without a server, or one md file's broken links, malformed
   questions and broken charts. The file's folder counts as the served folder, as
   `simpleviz <file>` would serve it; incoming pairs aren't looked for."
@@ -22,9 +23,13 @@
           (if exists
             {:error nil :warnings (serve/md-warnings (.getParentFile f) (.getName f) text)}
             {:error (str "no such file: " path) :warnings []}))
-        (let [g (serve/parse-graph (serve/read-source path))]
+        (let [g (serve/parse-graph (serve/read-source path))
+              root (.getParentFile f)
+              rel (.getName f)]
           {:error nil
-           :warnings (:warnings (pairs/attach g (serve/pair-context (.getParentFile f) (.getName f) nil {})))})))
+           :warnings (-> (pairs/attach g (serve/pair-context root rel nil {}))
+                         (serve/attach-media root rel)
+                         :warnings)})))
     (catch Exception e
       {:error (ex-message e) :warnings []})))
 

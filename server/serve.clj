@@ -42,16 +42,22 @@
 
 (def ^:private doc-extensions #{"md"})
 
-;; what a presentation slide may show as a picture (/api/file)
+;; what the page shows as a picture (/api/file): on a slide, in an md
+;; page or in a node
 (def ^:private image-types
   {"png" "image/png" "svg" "image/svg+xml" "jpg" "image/jpeg" "jpeg" "image/jpeg"
    "gif" "image/gif" "webp" "image/webp"})
+
+;; what the page plays (/api/file too)
+(def ^:private video-types {"mp4" "video/mp4" "webm" "video/webm"})
+
+(def ^:private media-types (merge image-types video-types))
 
 ;; an agent may lock a doc before writing it, as it locks a graph
 (def ^:private lockable-extensions (into ref-extensions doc-extensions))
 
 ;; what a markdown link may lead to
-(def ^:private link-extensions (into ref-extensions doc-extensions))
+(def ^:private link-extensions (into (into ref-extensions doc-extensions) (keys video-types)))
 
 (defn- extensions-phrase
   "\"an .edn, .png or .svg\" for #{\"edn\" \"png\" \"svg\"}."
@@ -519,29 +525,110 @@
                           {})))))
     (steps/attach (graph/normalize root) root graph/normalize)))
 
+(defn- picture-value
+  "Attributes `attrs`' :image when it names a picture file, else nil:
+  any other value (a container image, \"nginx:1.27\") is an ordinary
+  attribute."
+  [attrs]
+  (let [v (:image attrs)]
+    (when (and (string? v) (paths/picture-path? (str/trim v))) (str/trim v))))
+
+(defn image-values
+  "The picture files the nodes of normalized graph g show, as written,
+  distinct — those of its steps too."
+  [g]
+  (->> (cons g (map :graph (:steps g)))
+       (mapcat (fn [g] (vals (:nodes g))))
+       (keep (fn [n] (picture-value (:attrs n))))
+       distinct
+       vec))
+
+(defn- media-file
+  "[file nil] for the file of one of `exts` that `v`, on the graph at
+  root-relative `rel`, names below folder `root`, else [nil why]."
+  [root rel v exts]
+  (let [target (paths/resolve-ref rel v)]
+    (cond
+      (re-find #"^[A-Za-z][A-Za-z0-9+.-]*://" v)
+      [nil "is a web address; save the picture beside the graph"]
+      (nil? target) [nil "leaves the served folder"]
+      :else (try [(resolve-path root target true exts) nil]
+                 (catch Exception e
+                   [nil (if (str/includes? (str (ex-message e)) "leaves the served folder")
+                          "leaves the served folder"
+                          "not found")])))))
+
+(defn- file-stamp [f] (str (.lastModified f) "-" (.length f)))
+
+(defn attach-media
+  "g (normalized), the graph at root-relative `rel` below folder `root`,
+  with :picture {:path root-relative :v version} on each node whose
+  :image names a picture file that is there, and a warning for each one
+  that can't show, each on a box or edge, and each :ref to a video that
+  isn't there — following a ref creates a missing graph, never a video.
+  What only a step of g adds warns with the step's name."
+  [g root rel]
+  (let [warns (atom [])
+        warn! (fn [& parts] (swap! warns conj (apply str parts)))
+        check-video! (fn [label attrs]
+                       (let [r (:ref attrs)]
+                         (when (and (string? r) (paths/video-path? (str/trim r)))
+                           (when-let [why (second (media-file root rel (str/trim r) (set (keys video-types))))]
+                             (warn! label ": :ref " (pr-str r) " " why)))))
+        node (fn [[id n]]
+               (let [label (str "node " (pr-str id))
+                     v (picture-value (:attrs n))
+                     [f why] (when (some? v) (media-file root rel v (set (keys image-types))))]
+                 (when (some? why) (warn! label ": :image " (pr-str v) " " why))
+                 (check-video! label (:attrs n))
+                 [id (if (some? f)
+                       (assoc n :picture {:path (paths/resolve-ref rel v) :v (file-stamp f)})
+                       n)]))
+        other! (fn [label attrs]
+                 (when (some? (picture-value attrs)) (warn! label ": :image shows in nodes only"))
+                 (check-video! label attrs))
+        nodes (into {} (map node) (:nodes g))]
+    (doseq [b (:boxes g)] (other! (str "box " (pr-str (:name b))) (:attrs b)))
+    (doseq [e (:edges g)] (other! (str "edge [" (:source e) " " (:target e) "]") (:attrs e)))
+    (-> g
+        (assoc :nodes nodes)
+        (update :warnings (fnil into []) @warns)
+        (update :warnings into
+                (mapcat (fn [i {:keys [name graph]}]
+                          (map #(str "step " (inc i) " \"" name "\": " %)
+                               (remove (set @warns)
+                                       (:warnings (attach-media (assoc graph :warnings []) root rel)))))
+                        (range) (:steps g))))))
+
 (def ^:private graph-cache
-  "canonical path -> {:stamp [mtime length] :graph g} or {:stamp ..
-  :error msg}: the files pairs read, parsed once per modification."
+  "canonical path -> {:stamp [mtime length] :graph g :images its
+  image-values} or {:stamp .. :error msg}: the files pairs read, parsed
+  once per modification."
   (atom {}))
 
-(defn- cached-graph
-  "The normalized graph in canonical file f (`rel` names it in
+(defn- cached-entry
+  "The graph-cache entry of canonical file f (`rel` names it in
   messages), parsed once per mtime and length — the length catches a
-  rewrite within the mtime's resolution; throws \"<rel> does not
-  parse\"."
+  rewrite within the mtime's resolution."
   [f rel]
   (let [k (.getPath f)
         stamp [(.lastModified f) (.length f)]
         hit (get @graph-cache k)
         entry (if (= stamp (:stamp hit))
                 hit
-                (let [e (try {:stamp stamp :graph (parse-graph (read-source k))}
+                (let [e (try (let [g (parse-graph (read-source k))]
+                               {:stamp stamp :graph g :images (image-values g)})
                              (catch Exception _ {:stamp stamp :error (str rel " does not parse")}))]
                   (swap! graph-cache assoc k e)
                   e))]
-    (if-let [err (:error entry)]
-      (throw (ex-info err {}))
-      (:graph entry))))
+    entry))
+
+(defn- cached-graph
+  "The normalized graph in canonical file f (cached-entry); throws
+  \"<rel> does not parse\"."
+  [f rel]
+  (let [{:keys [error graph]} (cached-entry f rel)]
+    (if (some? error) (throw (ex-info error {})) graph)))
 
 (defn- read-rel-graph
   "The normalized graph of root-relative `rel` under folder `root`, for
@@ -774,22 +861,70 @@
        :body (io/input-stream url)}
       (text-response 404 "not found"))))
 
+(def ^:private max-part-bytes
+  "The longest part of a file one ranged request gets; a browser asks
+  again for the rest, so a film is never read into memory whole."
+  (* 4 1024 1024))
+
+(defn- byte-range
+  "The part of a file of `size` bytes that Range header `header` asks
+  for, as [first last] inclusive; :unsatisfiable when it starts past the
+  end; nil for no header or none we know — the whole file then."
+  [header size]
+  (when-let [[_ a b] (some->> header (re-matches #"bytes=(\d{0,18})-(\d{0,18})"))]
+    (let [a (parse-long a)
+          b (parse-long b)]
+      (cond (and (nil? a) (nil? b)) nil
+            ;; bytes=-n: the last n
+            (nil? a) (if (or (zero? b) (zero? size)) :unsatisfiable [(max 0 (- size b)) (dec size)])
+            (>= a size) :unsatisfiable
+            (and (some? b) (< b a)) nil
+            :else [a (min (or b (dec size)) (dec size))]))))
+
+(defn- read-part
+  "Bytes `from` to `to` (inclusive) of File `f`."
+  [f from to]
+  (with-open [r (java.io.RandomAccessFile. ^java.io.File f "r")]
+    (let [part (byte-array (inc (- to from)))]
+      (.seek r from)
+      (.readFully r part)
+      part)))
+
+(defn- ranged
+  "Ring response `resp`, whose :body is File `f`, answering Range header
+  `header`: the part asked for, up to max-part-bytes of it (206)."
+  [resp f header]
+  (let [size (.length f)
+        resp (assoc-in resp [:headers "Accept-Ranges"] "bytes")
+        part (byte-range header size)]
+    (cond
+      (nil? part) resp
+      (= :unsatisfiable part) (-> (assoc resp :status 416 :body "")
+                                  (assoc-in [:headers "Content-Range"] (str "bytes */" size)))
+      :else (let [[from to] part
+                  to (min to (+ from (dec max-part-bytes)))]
+              (-> (assoc resp :status 206
+                         :body (java.io.ByteArrayInputStream. (read-part f from to)))
+                  (assoc-in [:headers "Content-Range"] (str "bytes " from "-" to "/" size)))))))
+
 (defn- file-response
-  "The image file `path` (root-relative) of the served folder names, for a
-  presentation slide; 404 with the reason for anything else. Sandboxed, so
+  "The picture or video `path` (root-relative) of the served folder names,
+  or the part of it Range header `range` asks for, as a browser does to
+  seek in a video; 404 with the reason for anything else. Sandboxed, so
   an SVG opened on its own runs no script on this origin."
-  [query-string]
+  [query-string range]
   (try
     (let [rel (query-param query-string "path")
           _ (when-not (seq rel) (throw (ex-info "path required" {})))
-          f (resolve-path @root-dir rel true (set (keys image-types)))
+          f (resolve-path @root-dir rel true (set (keys media-types)))
           ext (ext-of (.getName f))]
-      {:status 200
-       :headers {"Content-Type" (get image-types ext)
-                 "Content-Security-Policy" "default-src 'none'; style-src 'unsafe-inline'; sandbox"
-                 "X-Content-Type-Options" "nosniff"
-                 "Cache-Control" "no-store"}
-       :body f})
+      (ranged {:status 200
+               :headers {"Content-Type" (get media-types ext)
+                         "Content-Security-Policy" "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+                         "X-Content-Type-Options" "nosniff"
+                         "Cache-Control" "no-store"}
+               :body f}
+              f range))
     (catch Exception e (text-response 404 (ex-message e)))))
 
 (defn- graph-response
@@ -811,7 +946,8 @@
                          new-p (.getPath new)
                          ;; one scan per request, shared by both sides
                          index (pair-index @root-dir suffix)
-                         prepare (fn [g which] (pairs/attach g (pair-context @root-dir path suffix index which)))]
+                         prepare (fn [g which] (-> (pairs/attach g (pair-context @root-dir path suffix index which))
+                                                   (attach-media @root-dir path)))]
                      (cond
                        (some? old)
                        (compare-payload (side-source pair "old") (side-source pair "new")
@@ -990,7 +1126,7 @@
   (cond
     (not (suffix? suffix))
     (str dest ": invalid compare suffix " (pr-str suffix))
-    (paths/md-path? dest)
+    (or (paths/md-path? dest) (paths/video-path? dest))
     (str dest ": compare needs a graph file (.edn, .png or .svg)")
     (some? (fork-base dest suffix))
     (str dest " is the fork of " (fork-base dest suffix) " — link the original")
@@ -1261,17 +1397,31 @@
 
 ;; ---- /api/watch: changes on disk, pushed to the page ----
 
+(defn- pictures-version
+  "What the pictures in the nodes of the graph in File `f`, at
+  root-relative `rel`, are at on disk, \"\" for a graph without any."
+  [f rel]
+  (if (.isFile f)
+    (->> (:images (cached-entry f rel))
+         (map (fn [v] (or (some-> (first (media-file @root-dir rel v (set (keys image-types)))) file-stamp) "none")))
+         (str/join " "))
+    ""))
+
 (defn- graph-version
   "What the graph the query string names is at on disk: its file's mtime
-  (\"<old>-<new>\" for a compared pair). A refused file reports a
-  constant: the page reloads once and shows the graph route's error."
+  (\"<old>-<new>\" for a compared pair), with its node pictures' versions
+  when it has any. A refused file reports a constant: the page reloads
+  once and shows the graph route's error."
   [query-string]
   (try
-    (let [{:keys [old new]} (sides (nav-rel query-string)
-                                   (query-param query-string "compare"))]
-      (if (some? old)
-        (str (.lastModified old) "-" (.lastModified new))
-        (.lastModified new)))
+    (let [nav (nav-rel query-string)
+          rel (or nav (root-rel))
+          {:keys [old new]} (sides nav (query-param query-string "compare"))
+          mtime (if (some? old)
+                  (str (.lastModified old) "-" (.lastModified new))
+                  (.lastModified new))
+          pictures (str/trim (str/join " " (map (fn [f] (pictures-version f rel)) (remove nil? [old new]))))]
+      (if (= "" pictures) mtime (str mtime " " pictures)))
     (catch Exception _ 0)))
 
 (defn- doc-version
@@ -1375,7 +1525,7 @@
     "/api/unlock"  (post-only req #(lock-response release-lock! body))
     "/api/root"      (json-response (json/generate-string {:path (root-rel) :dir (.getPath @root-dir)}))
     "/api/text"      (json-response (text-response-body query-string))
-    "/api/file"      (file-response query-string)
+    "/api/file"      (file-response query-string (get-in req [:headers "range"]))
     "/api/text/save" (post-only req #(text-save-response body))
     "/api/calc"      (post-only req #(calc-response body))
     "/api/answers"   (if (= :post (:request-method req))

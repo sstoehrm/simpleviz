@@ -1,9 +1,9 @@
 (ns tarball
   "simpleviz tar: pack a graph or md file and every file it uses into one
   archive, below a folder named after it, so it opens anywhere as it
-  opens here. A graph uses the files its refs and pairs name; an md
-  file the files its links, pictures and slide sides name and the data
-  of its table and chart blocks; a link that compares uses the forks it
+  opens here. A graph uses the files its refs, pairs and node
+  images name; an md file the files its links, pictures and slide sides
+  name and the data of its table and chart blocks; a link that compares uses the forks it
   compares with, its refs' forks too."
   (:require [calc]
             [clojure.java.io :as io]
@@ -84,7 +84,8 @@
                                   ;; a png or svg without simpleviz EDN is a picture
                                   (catch Exception _ nil))
                         targets (when (some? text)
-                                  (try (fork/ref-targets text)
+                                  (try (into (fork/ref-targets text)
+                                             (serve/image-values (serve/parse-graph text)))
                                        (catch Exception e
                                          (warn! (str rel ": its links can't be read: " (ex-message e)))
                                          nil)))]

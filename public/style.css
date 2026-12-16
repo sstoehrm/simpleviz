@@ -211,7 +211,7 @@ textarea.attr-edit { resize: none; overflow-y: hidden; line-height: 1.4;
                                    border-left: 3px solid var(--panel-border); }
 :is(#md-view, .md-doc) hr { border: none; border-top: 1px solid var(--panel-border); margin: 1.6em 0; }
 :is(#md-view, .md-doc) del { opacity: .7; }
-:is(#md-view, .md-doc) .md-img { max-width: 100%; height: auto; vertical-align: middle; }
+:is(#md-view, .md-doc) :is(.md-img, .md-video) { max-width: 100%; height: auto; vertical-align: middle; }
 :is(#md-view, .md-doc) li.task { list-style: none; }
 :is(#md-view, .md-doc) li.task input { width: .8em; height: .8em; margin: 0 .45em 0 -1.4em;
                                        vertical-align: middle; }
@@ -235,7 +235,7 @@ textarea.attr-edit { resize: none; overflow-y: hidden; line-height: 1.4;
 :is(#present-slide, .print-slide) :is(h1, h2) { border-bottom: none; }
 /* code blocks scale with the slide's type, not a fixed 13px */
 :is(#present-slide, #present-side, .print-slide, .print-side) pre code { font-size: .8em; }
-:is(#present-slide, .print-slide) .md-img { max-height: 55vh; }
+:is(#present-slide, .print-slide) :is(.md-img, .md-video) { max-height: 55vh; }
 :is(#present-slide, .print-slide).title { text-align: center; }
 :is(#present-slide, .print-slide).title h1 { font-size: 2.6em; margin: 0 0 .3em; }
 :is(#present-slide, .print-slide).title h2 { font-size: 1.5em; font-weight: 400; color: var(--text-muted); margin: 0 0 1.4em; }
@@ -263,7 +263,8 @@ textarea.attr-edit { resize: none; overflow-y: hidden; line-height: 1.4;
 #present-side { position: fixed; top: 0; right: 0; bottom: 0; left: 50vw; z-index: 4; overflow: auto; }
 :is(#present-side, .print-side) { display: flex; align-items: center; justify-content: center;
                                   background: var(--bg); }
-:is(#present-side, .print-side) img { max-width: 92%; max-height: 92%; object-fit: contain; }
+:is(#present-side, .print-side) :is(img, video) { max-width: 92%; max-height: 92%; object-fit: contain; }
+:is(#present-side, .print-side) video { width: 92%; }
 :is(#present-side, .print-side).md { align-items: safe center; padding: 8vh 4vw; background: var(--panel);
                    font: clamp(16px, calc(1vw + 9px), 36px)/1.6 system-ui, sans-serif; color: var(--text); }
 :is(#present-side, .print-side).md > .md-doc { width: 100%; max-width: 46em; }
@@ -289,6 +290,22 @@ body:has(#print) :is(#canvas-wrap, #app) { position: static; }
                  color: var(--text); border-radius: 6px; padding: 4px 10px; font-size: 12px;
                  cursor: pointer; opacity: .35; }
 #present-leave:hover, #present-leave:focus-visible { opacity: 1; border-color: var(--accent); }
+
+/* a video over the page (a :ref or a link to one) */
+#player { position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center;
+          background: rgb(0 0 0 / .6); cursor: default; }
+.player-box { display: flex; flex-direction: column; max-width: 92vw; max-height: 92vh; overflow: hidden;
+              background: var(--panel); color: var(--text); border: 1px solid var(--panel-border);
+              border-radius: 8px; box-shadow: 0 4px 24px var(--shadow); }
+.player-bar { display: flex; align-items: center; gap: 12px; padding: 6px 8px 6px 12px; font-size: 12px; }
+.player-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+               font-family: ui-monospace, "Cascadia Mono", monospace; }
+#player-close { flex: none; border: 1px solid var(--panel-border); background: var(--panel); color: var(--text);
+                border-radius: 6px; padding: 2px 8px; font-size: 14px; cursor: pointer; }
+#player-close:hover, #player-close:focus-visible { border-color: var(--accent); }
+.player-video { display: block; min-width: min(480px, 92vw); min-height: 0; max-width: 100%; max-height: calc(92vh - 40px);
+                background: #000; }
+.player-error { margin: 0; padding: 24px; color: var(--text-muted); font-size: 14px; }
 
 /* beside the md page: the graph's bar, or where one will show */
 #side-bar { position: fixed; top: 60px; right: 12px; z-index: 6; max-width: 50vw;

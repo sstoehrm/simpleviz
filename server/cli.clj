@@ -50,7 +50,7 @@
     "       simpleviz promote <graph.edn> <suffix>  move each fork over its original file"
     "       simpleviz tar <graph.edn|doc.md> [<out.tar.gz|out.tgz|out.tar>] [--force]"
     "                                         pack the file and every file it uses (refs, pairs,"
-    "                                         links, pictures, slide sides, table and chart data,"
+    "                                         links, pictures, videos, slide sides, table data,"
     "                                         compared forks) below a folder named after it;"
     "                                         default out: <name>.tar.gz here"
     "       simpleviz init <graph.edn|doc.md> [-t|--template <name>]"

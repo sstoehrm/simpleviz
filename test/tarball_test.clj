@@ -159,3 +159,13 @@
         rel (apply str (repeat 101 "x"))]
     (is (thrown-with-msg? Exception #"too long" (tarball/write! (io/file root "o.tar") root [rel] "t")))
     (fs/delete-tree root)))
+
+(deftest a-graph-takes-its-node-images-and-videos
+  (let [root (tree! {"g.edn" (str "{:nodes {:a {:image \"img/a.png\" :ref \"v.mp4\"} :b {:image \"nginx:1.27\"}}"
+                                  " :steps [{:name \"s\" :edits [[[:nodes :c] :+ {:image \"img/c.jpg\"}]]}]}")
+                     "img/a.png" "x" "img/c.jpg" "x" "v.mp4" "x" "talk.md" "![v](w.webm)\n" "w.webm" "x"})
+        [out warnings] (files-of root "g.edn")]
+    (is (= #{"g.edn" "img/a.png" "img/c.jpg" "v.mp4"} (set out)))
+    (is (= [] warnings))
+    (is (= [["talk.md" "w.webm"] []] (files-of root "talk.md")))
+    (fs/delete-tree root)))

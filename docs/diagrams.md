@@ -19,7 +19,8 @@ file in place and keeps its comments.
                    :text "Order intake"  ; shown inside the node (boxes too, edges under the label); "\n" or a vector for more lines
                    :lang "clojure"       ; any other attr: inspector panel only
                    :ref "sub/api.edn"    ; another graph file, relative to this one — "follow ref" opens it;
-                                         ; the node gets a double border
+                                         ; the node gets a double border; a video (.mp4, .webm) plays instead
+                   :image "img/api.png"  ; a picture file, shown above the name
                    :pair "views/deploy.edn#api-svc" ; the same thing in another graph — "follow pair" jumps to it
                    :md-ref "docs/api.md" ; the markdown doc describing it (node or box) — dotted border; "open md" edits it
                    :state :in-progress   ; :new | :in-progress | :blocked | :done — a mark on the node's corner
@@ -56,6 +57,8 @@ warning banner instead of breaking the render. The guide has
   was added, changed and removed.
 - [Following refs](guide.md#following-refs) and [pairs](guide.md#pairs) —
   zoom into another graph, or jump to the same thing in another view.
+- [Pictures and videos](guide.md#pictures-and-videos) — `:image` shows a
+  picture in a node, a `:ref` to a video plays it.
 - [Docs on elements](guide.md#editing-docs) — `:md-ref` opens a
   markdown doc beside the graph (see [Documents](documents.md)).
 - [Exporting](guide.md#exporting) — PNG or SVG with the source embedded;

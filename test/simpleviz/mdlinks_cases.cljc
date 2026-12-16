@@ -75,6 +75,8 @@
    ["[g](g.edn?step=1..2)" {:dest "g.edn" :step "1..2"}]
    [" [b](<b c.md#intro>)" {:dest "b c.md"}]
    [" [n](notes.MD)" {:dest "notes.MD"}]
+   [" [the demo](clips/demo.mp4)" {:dest "clips/demo.mp4"}]
+   [" ![](demo.webm)" {:dest "demo.webm"}]
    [" \"Simplicity is prerequisite for reliability.\" — Dijkstra" nil]
    [" pay/flow.edn" nil]
    [" see [the flow](flow.edn)" nil]
@@ -91,4 +93,5 @@
   "[dest expected]"
   [["a.md" true] ["A.MD" true] ["x/b.edn" true] ["c.PNG" true] ["../d.svg" true]
    ["http://x.md" false] ["mailto:a@b.md" false] ["/abs.md" false] ["photo.jpg" false]
+   ["clip.mp4" true] ["a/CLIP.WebM" true] ["https://x.org/clip.mp4" false]
    ["" false] ["C:\\x.md" false] ["dir/" false]])

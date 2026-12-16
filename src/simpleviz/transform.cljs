@@ -43,10 +43,12 @@
                          lines (scene/text-lines (:text (:attrs n)) measure)
                          w (max (measure (:name n) NODE-FONT)
                                 (if typed? (measure (str "(" (:type n) ")") SUB-FONT) 0)
-                                (scene/text-width lines measure))]
+                                (scene/text-width lines measure)
+                                (or (:w (scene/picture-size n)) 0))]
                      {:id (str "n:" (:id n))
                       :width (+ (js/Math.ceil w) 24)
-                      :height (cond-> (+ (if typed? 44 30) (scene/text-height lines))
+                      :height (cond-> (+ (if typed? 44 30) (scene/text-height lines)
+                                         (js/Math.ceil (scene/picture-height n)))
                                 ;; the cylinder's top and bottom rims
                                 (scene/database? (:type n)) (+ (* 2 scene/DB-RIM)))}))
         box-elk (fn box-elk [b]

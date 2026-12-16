@@ -66,6 +66,8 @@
     (assert/equal (side-kind "x.jpeg") "image")
     (assert/equal (side-kind "x.gif") "image")
     (assert/equal (side-kind "x.webp") "image")
+    (assert/equal (side-kind "x.mp4") "video")
+    (assert/equal (side-kind "x.WEBM") "video")
     (assert/equal (side-kind "x.txt") nil)
     (assert/equal (side-kind "edn") nil)))
 

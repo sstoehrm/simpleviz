@@ -455,7 +455,7 @@
 
 (defn followable?
   "Can simpleviz open link destination d: a relative path to an .md,
-  .edn, .png or .svg file (case-insensitive)?"
+  .edn, .png, .svg, .mp4 or .webm file (case-insensitive)?"
   [d]
   (let [d (str d)
         low (str/lower-case d)]
@@ -463,7 +463,7 @@
      (and (not= d "")
           (not (scheme? d))
           (not (str/starts-with? d "/"))
-          (some (fn [ext] (str/ends-with? low ext)) [".md" ".edn" ".png" ".svg"])))))
+          (some (fn [ext] (str/ends-with? low ext)) [".md" ".edn" ".png" ".svg" ".mp4" ".webm"])))))
 
 (defn side-target
   "What the rest of a presentation's `>>` line names, {:dest} plus
@@ -483,13 +483,15 @@
 (defn side-kind
   "What a presentation's side target shows as: \"graph\" (.edn), \"md\",
   \"export\" (.png or .svg: a graph when it carries simpleviz EDN, else a
-  picture), \"image\" (.jpg .jpeg .gif .webp); nil for anything else."
+  picture), \"image\" (.jpg .jpeg .gif .webp), \"video\" (.mp4 .webm); nil
+  for anything else."
   [dest]
   (let [low (str/lower-case dest)
         dot (.lastIndexOf low ".")]
     (if (>= dot 0)
       (get {"edn" "graph" "md" "md" "png" "export" "svg" "export"
-            "jpg" "image" "jpeg" "image" "gif" "image" "webp" "image"}
+            "jpg" "image" "jpeg" "image" "gif" "image" "webp" "image"
+            "mp4" "video" "webm" "video"}
            (subs low (inc dot))
            nil)
       nil)))

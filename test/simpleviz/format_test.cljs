@@ -60,3 +60,8 @@
                                       :attrs {:nodes ["a" "c"] :direction "->"
                                               :ends [["bottom" 20] nil] :name "calls"}})
                       [["name" "calls"]])))
+
+(test "a sketch is drawn, not listed; another value called :sketch stays"
+  (fn []
+    (assert/deepEqual (mapv first (visible-attrs {:kind "node" :attrs {:name "a" :sketch [{:shape "pen"}]}})) ["name"])
+    (assert/deepEqual (mapv first (visible-attrs {:kind "node" :attrs {:sketch "see wiki"}})) ["sketch"])))

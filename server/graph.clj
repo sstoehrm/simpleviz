@@ -5,6 +5,8 @@
   (:require [clojure.string :as str]
             [malli.core :as m]
             [malli.error :as me]
+            [paths]
+            [sketch]
             [themes]))
 
 (def ^:private EdgeShape
@@ -455,6 +457,35 @@
     (doseq [b boxes :when (bad? (:attrs b))]
       (warn! (str "box \"" (:name b) "\"" msg)))))
 
+(defn- warn-bad-sketches!
+  "What of the nodes' :sketch can't show as written, and a sketch on a
+  box or edge."
+  [nodes boxes edges warn!]
+  (doseq [{:keys [id attrs]} (sort-by :id (vals nodes))
+          :let [objs (sketch/objects attrs)
+                warn! (fn [& parts] (warn! (apply str "node \"" id "\": " parts)))
+                {:keys [sketch-size sync image]} attrs]
+          :when (some? objs)]
+    (doseq [[i o] (map-indexed vector objs)
+            :let [at (str ":sketch object " (inc i) ": ")]]
+      (if-let [why (sketch/problem o)]
+        (warn! at why "; not drawn")
+        (do (when-not (or (nil? (:color o)) (theme-value-ok? :color (:color o)))
+              (warn! at ":color must be a color like \"#1971c2\""))
+            (when-not (or (nil? (:font-size o)) (and (number? (:font-size o)) (pos? (:font-size o))))
+              (warn! at ":font-size must be a number above 0")))))
+    (when-not (or (nil? sketch-size) (sketch/size? sketch-size))
+      (warn! ":sketch-size must be [width height] in pixels, whole numbers from 8 to 1024; shown at "
+             (str/join " × " sketch/DEFAULT-SIZE)))
+    (when-not (or (nil? sync) (sketch/sync-path? sync))
+      (warn! ":sync must name a .png or .svg file"))
+    (when (and (string? image) (paths/picture-path? (str/trim image)))
+      (warn! "the :sketch shows instead of the :image")))
+  (doseq [[kind nm attrs] (concat (map (fn [b] ["box " (pr-str (:name b)) (:attrs b)]) boxes)
+                                  (map (fn [e] ["edge " (str "[" (:source e) " " (:target e) "]") (:attrs e)]) edges))
+          :when (some? (sketch/objects attrs))]
+    (warn! (str kind nm ": :sketch shows in nodes only"))))
+
 (defn normalize [raw]
   (let [warnings (atom [])
         warn! (fn [msg] (swap! warnings conj msg))
@@ -484,6 +515,7 @@
         _ (warn-gone-layouts! raw nodes boxes warn!)
         [nodes boxes] (resolve-positions nodes boxes parent-of warn!)
         _ (warn-bad-highlights! nodes boxes edges warn!)
+        _ (warn-bad-sketches! nodes boxes edges warn!)
         theme (resolve-theme (:theme raw) warn!)
         ;; the built-in's name when the file names one (the page's theme
         ;; menu can rewrite that); a :theme map is custom and has none

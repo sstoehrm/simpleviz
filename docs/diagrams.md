@@ -59,6 +59,8 @@ warning banner instead of breaking the render. The guide has
   zoom into another graph, or jump to the same thing in another view.
 - [Pictures and videos](guide.md#pictures-and-videos) — `:image` shows a
   picture in a node, a `:ref` to a video plays it.
+- [Sketches](guide.md#sketches) — `:sketch` is a drawing in a node, its
+  objects moved in the page, and written to a PNG or SVG with `:sync`.
 - [Docs on elements](guide.md#editing-docs) — `:md-ref` opens a
   markdown doc beside the graph (see [Documents](documents.md)).
 - [Exporting](guide.md#exporting) — PNG or SVG with the source embedded;

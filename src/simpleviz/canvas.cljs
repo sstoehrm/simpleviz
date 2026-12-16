@@ -1,9 +1,11 @@
 (ns simpleviz.canvas
   (:require [simpleviz.colors :as colors]
             [simpleviz.scene :as scene]
+            [simpleviz.sketch :as sk]
             [simpleviz.svg :as svg]
             [simpleviz.transform :refer [NODE-FONT SUB-FONT diff-glyphs]]
             [simpleviz.tween :as tween]
+            [sketch]
             [themes :as themes]))
 
 ;; HiDPI canvas painter + view state + pan/zoom. DOM-only namespace —
@@ -423,9 +425,22 @@
   (.moveTo ctx x (+ y ry))
   (ellipse-arc! ctx (+ x (/ w 2)) (+ y ry) (/ w 2) ry js/Math.PI 0))
 
+(defn- draw-sketch
+  "A sketch {:objs :w :h :pictures} with its corner at x, y, cut off at
+  its edges."
+  [ctx {:keys [objs w h pictures]} x y color]
+  (let [[pw] (sketch/page [w h])]
+    (.save ctx)
+    (.beginPath ctx)
+    (.rect ctx x y w h)
+    (.clip ctx)
+    (sk/draw! ctx objs {:x x :y y :k (/ w pw) :color color :measure measure :pictures pictures})
+    (.restore ctx)))
+
 (defn- draw-node [ctx item sel? text?]
   (let [db? (:database? item)
-        pic (:picture item)
+        sketch (:sketch item)
+        pic (or sketch (:picture item))
         ;; a cylinder's content sits under its lid, the text under the picture
         top (if db? (+ scene/DB-RIM 4) 0)
         dy (+ top (if (some? pic) (+ scene/PIC-GAP (:h pic)) 0))]
@@ -449,10 +464,19 @@
       (set! (.-lineWidth ctx) 1)
       (.stroke ctx))
     (when (some? pic)
-      ;; a photo is drawn far below its own size: smoothly
-      (set! (.-imageSmoothingQuality ctx) "high")
-      (.drawImage ctx (:img pic) (+ (:x item) (/ (- (:w item) (:w pic)) 2)) (+ (:y item) top scene/PIC-GAP)
-                  (:w pic) (:h pic)))
+      (let [x (+ (:x item) (/ (- (:w item) (:w pic)) 2))
+            y (+ (:y item) top scene/PIC-GAP)]
+        (if (some? sketch)
+          (do (draw-sketch ctx sketch x y (:text @palette))
+              ;; its edge, so an empty sketch shows too
+              (.beginPath ctx)
+              (.rect ctx x y (:w pic) (:h pic))
+              (set! (.-strokeStyle ctx) (:node-stroke @palette))
+              (set! (.-lineWidth ctx) 1)
+              (.stroke ctx))
+          ;; a photo is drawn far below its own size: smoothly
+          (do (set! (.-imageSmoothingQuality ctx) "high")
+              (.drawImage ctx (:img pic) x y (:w pic) (:h pic))))))
     (when (and text? (some? (:state item)))
       (draw-state-mark ctx item))
     (when (and text? (:video? item))
@@ -689,8 +713,92 @@
     (svg/svg-document rec {:width w :height h :background (:bg @palette)
                            :sources sources})))
 
+;; --- the sketch editor, and the files sketches sync to --------------------
+
+(defn sketch-area
+  "The part of the plane the sketch editor shows, {:x :y :w :h} in page
+  units: the page [pw ph], what of `objs` sticks out of it, and a margin
+  for the handles."
+  [objs [pw ph]]
+  (let [{:keys [x0 y0 x1 y1]}
+        (reduce (fn [m o]
+                  (if (some? (sketch/problem o))
+                    m
+                    (let [{:keys [x y w h]} (sk/bounds o measure)]
+                      {:x0 (js/Math.min (:x0 m) x) :y0 (js/Math.min (:y0 m) y)
+                       :x1 (js/Math.max (:x1 m) (+ x w)) :y1 (js/Math.max (:y1 m) (+ y h))})))
+                {:x0 0 :y0 0 :x1 pw :y1 ph} objs)
+        ;; never so far that the page gets tiny
+        x0 (js/Math.max x0 (- pw)) y0 (js/Math.max y0 (- ph))
+        x1 (js/Math.min x1 (* 2 pw)) y1 (js/Math.min y1 (* 2 ph))]
+    {:x (- x0 10) :y (- y0 10) :w (+ (- x1 x0) 20) :h (+ (- y1 y0) 20)}))
+
+(defn paint-sketch!
+  "Paint the sketch editor: `objs` of a sketch shown at `size` [w h]
+  pixels on canvas element el, which shows `area` (sketch-area), what
+  is outside the page dimmed; the object at index `sel` with its
+  handles. Strokes are as thick, to the page, as in the node."
+  [el {:keys [objs size area sel pictures]}]
+  (let [ctx (.getContext el "2d")
+        dpr (or (.-devicePixelRatio js/window) 1)
+        cw (.-clientWidth el)
+        ch (.-clientHeight el)
+        k (/ cw (:w area))
+        x (* k (- (:x area)))
+        y (* k (- (:y area)))
+        [pw ph] (sketch/page size)
+        {:keys [node-fill bg accent text]} @palette]
+    (set! (.-width el) (js/Math.round (* cw dpr)))
+    (set! (.-height el) (js/Math.round (* ch dpr)))
+    (.setTransform ctx dpr 0 0 dpr 0 0)
+    (set! (.-fillStyle ctx) node-fill)
+    (.fillRect ctx 0 0 cw ch)
+    (sk/draw! ctx objs {:x x :y y :k k :color text :measure measure :pictures pictures
+                        :min-stroke (* k (/ pw (nth size 0)))})
+    (set! (.-fillStyle ctx) bg)
+    (set! (.-globalAlpha ctx) 0.8)
+    (let [r (+ x (* k pw)) b (+ y (* k ph))]
+      (doseq [[rx ry rw rh] [[0 0 cw y] [0 b cw (- ch b)] [0 y x (- b y)] [r y (- cw r) (- b y)]]]
+        (.fillRect ctx rx ry rw rh)))
+    (set! (.-globalAlpha ctx) 1)
+    (set! (.-strokeStyle ctx) (:sub @palette))
+    (set! (.-lineWidth ctx) 1)
+    (.strokeRect ctx (- x 0.5) (- y 0.5) (inc (* k pw)) (inc (* k ph)))
+    (when (and (some? sel) (some? (get objs sel)) (nil? (sketch/problem (get objs sel))))
+      (let [o (get objs sel)
+            b (sk/bounds o measure)]
+        (set! (.-strokeStyle ctx) accent)
+        (set! (.-lineWidth ctx) 1)
+        (.setLineDash ctx [4 3])
+        (.strokeRect ctx (+ x (* k (:x b)) -3) (+ y (* k (:y b)) -3) (+ (* k (:w b)) 6) (+ (* k (:h b)) 6))
+        (.setLineDash ctx [])
+        (set! (.-fillStyle ctx) node-fill)
+        (doseq [h (sk/handles o measure)]
+          (.beginPath ctx)
+          (.rect ctx (+ x (* k (:x h)) -4) (+ y (* k (:y h)) -4) 8 8)
+          (.fill ctx)
+          (.stroke ctx))))))
+
+(defn sketch-file
+  "The sketch in `attrs` as the file it syncs to, {:canvas} for format
+  \"png\" or {:svg} with version `v` inside: exactly its :sketch-size, no
+  background. Objects without a color are drawn in `theme`'s text color,
+  not the viewer's, so everyone's page draws the same file."
+  [attrs pictures theme format v]
+  (let [[w h] (sketch/size attrs)
+        sk {:objs (sketch/objects attrs) :w w :h h :pictures pictures}]
+    (if (= format "svg")
+      (let [rec (svg/recorder measure)]
+        (draw-sketch rec sk 0 0 (:text theme))
+        {:svg (svg/svg-document rec {:width w :height h :background "none" :sources [["simpleviz-sketch" v]]})})
+      (let [cnv (js/document.createElement "canvas")]
+        (set! (.-width cnv) w)
+        (set! (.-height cnv) h)
+        (draw-sketch (.getContext cnv "2d") sk 0 0 (:text theme))
+        {:canvas cnv}))))
+
 ;; the panels over the canvas: wheel and drag there are theirs, not pan/zoom
-(def ^:private panels "#player, #details, #md-panel, #banner, #collapsed-panel, #top-right, #diff-legend, #side-bar")
+(def ^:private panels "#player, #sketch, #details, #md-panel, #banner, #collapsed-panel, #top-right, #diff-legend, #side-bar")
 
 (defn setup-pan-zoom! [wrap]
   (.addEventListener wrap "wheel"

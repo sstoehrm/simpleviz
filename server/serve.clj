@@ -18,7 +18,9 @@
             [mdlinks]
             [pairs]
             [paths]
+            [png]
             [session]
+            [sketch]
             [steps]
             [themes])
   (:import [clojure.lang LineNumberingPushbackReader]
@@ -534,12 +536,13 @@
     (when (and (string? v) (paths/picture-path? (str/trim v))) (str/trim v))))
 
 (defn image-values
-  "The picture files the nodes of normalized graph g show, as written,
-  distinct — those of its steps too."
+  "The picture files the nodes of normalized graph g show, in their
+  sketches too, as written, distinct — those of its steps too."
   [g]
   (->> (cons g (map :graph (:steps g)))
        (mapcat (fn [g] (vals (:nodes g))))
-       (keep (fn [n] (picture-value (:attrs n))))
+       (mapcat (fn [{:keys [attrs]}] (cond->> (sketch/picture-values attrs)
+                                       (some? (picture-value attrs)) (cons (picture-value attrs)))))
        distinct
        vec))
 
@@ -563,7 +566,8 @@
 (defn attach-media
   "g (normalized), the graph at root-relative `rel` below folder `root`,
   with :picture {:path root-relative :v version} on each node whose
-  :image names a picture file that is there, and a warning for each one
+  :image names a picture file that is there, :pictures {src picture} on
+  one whose :sketch shows some, and a warning for each one
   that can't show, each on a box or edge, and each :ref to a video that
   isn't there — following a ref creates a missing graph, never a video.
   What only a step of g adds warns with the step's name."
@@ -578,12 +582,17 @@
         node (fn [[id n]]
                (let [label (str "node " (pr-str id))
                      v (picture-value (:attrs n))
-                     [f why] (when (some? v) (media-file root rel v (set (keys image-types))))]
-                 (when (some? why) (warn! label ": :image " (pr-str v) " " why))
+                     picture (fn [what v]
+                               (let [[f why] (media-file root rel v (set (keys image-types)))]
+                                 (when (some? why) (warn! label ": " what " " (pr-str v) " " why))
+                                 (when (some? f) {:path (paths/resolve-ref rel v) :v (file-stamp f)})))
+                     pic (when (some? v) (picture ":image" v))
+                     in-sketch (into {} (keep (fn [src] (when-let [p (picture ":sketch picture" src)] [src p])))
+                                     (sketch/picture-values (:attrs n)))]
                  (check-video! label (:attrs n))
-                 [id (if (some? f)
-                       (assoc n :picture {:path (paths/resolve-ref rel v) :v (file-stamp f)})
-                       n)]))
+                 [id (cond-> n
+                       (some? pic) (assoc :picture pic)
+                       (seq in-sketch) (assoc :pictures in-sketch))]))
         other! (fn [label attrs]
                  (when (some? (picture-value attrs)) (warn! label ": :image shows in nodes only"))
                  (check-video! label attrs))
@@ -599,6 +608,86 @@
                                (remove (set @warns)
                                        (:warnings (attach-media (assoc graph :warnings []) root rel)))))
                         (range) (:steps g))))))
+
+(def ^:private sync-extensions #{"png" "svg"})
+
+(defn- sha1-hex [^bytes b]
+  (let [d (.digest (java.security.MessageDigest/getInstance "SHA-1") b)]
+    (apply str (map (fn [x] (format "%02x" (bit-and x 0xff))) d))))
+
+(defn- sketch-mark
+  "The sketch version a File written by a :sync carries, nil for any
+  other file."
+  [f]
+  (try (embedded/extract (.getPath f) "simpleviz-sketch") (catch Exception _ nil)))
+
+(def ^:private content-hashes
+  "path -> [file-stamp sha1]: what pictures hold, read once per change."
+  (atom {}))
+
+(defn- content-hash [f]
+  (let [k (.getPath f)
+        stamp (file-stamp f)
+        [at h] (get @content-hashes k)]
+    (if (= at stamp)
+      h
+      (let [h (sha1-hex (java.nio.file.Files/readAllBytes (.toPath f)))]
+        (swap! content-hashes assoc k [stamp h])
+        h))))
+
+(defn- path-from
+  "File `to`'s path from folder `dir`, with slashes."
+  [dir to]
+  (str/replace (str (.relativize (.toPath dir) (.toPath to))) java.io.File/separator "/"))
+
+(defn attach-sync
+  "g (normalized), the graph at root-relative `rel` below folder `root`,
+  with :sync-due {:v :format \"png\"|\"svg\"} on each node whose
+  :sync file doesn't hold its :sketch as it is now: the page draws it
+  and posts it (sketch-response). :v is the mark the file gets: a hash of
+  what it shows, by content, so a fresh clone is up to date, and the
+  graph it is from, so a fork doesn't write its original's. Warns of a
+  :sync that can't be: above the folder, another node's or graph's, or a
+  file that is there and no sketch's.
+  A picture another node's :sync writes counts without its version, or
+  two sketches showing each other would never settle."
+  [g root rel]
+  (let [target (fn [{:keys [attrs]}]
+                 (when (and (some? (sketch/objects attrs)) (sketch/sync-path? (:sync attrs)))
+                   (str/trim (:sync attrs))))
+        nodes (filter target (sort-by :id (vals (:nodes g))))
+        path-of (fn [n] (paths/resolve-ref rel (target n)))
+        root-f (.getCanonicalFile (io/file root))
+        graph-f (.getCanonicalFile (io/file root-f rel))
+        written (set (map path-of nodes))]
+    (first
+     (reduce
+      (fn [[g seen] {:keys [id attrs] :as n}]
+        (let [path (path-of n)
+              warn (fn [& parts]
+                     [(update g :warnings (fnil conj []) (apply str "node " (pr-str id) ": :sync " (pr-str (target n)) " " parts))
+                      seen])
+              f (when (some? path)
+                  (try (resolve-path root path false sync-extensions) (catch Exception _ nil)))
+              mark (when (some? f) (sketch-mark f))
+              pictures (into (sorted-map) (map (fn [[src p]] [src (if (contains? written (:path p)) "synced" (content-hash (io/file root-f (:path p))))]))
+                             (:pictures n))
+              v (when (some? f)
+                  (str (sha1-hex (.getBytes (pr-str [1 (sketch/objects attrs) (sketch/size attrs) (:theme g) pictures]) "UTF-8"))
+                       " " (path-from (.getParentFile f) graph-f)))
+              ;; the graph that wrote the file, when it is another one
+              owner (when-let [from (some-> mark (str/split #" " 2) second)]
+                      (let [o (.getCanonicalFile (io/file (.getParentFile f) from))]
+                        (when (and (not= o graph-f) (.isFile o)) o)))]
+          (cond
+            (nil? f) (warn "leaves the served folder")
+            (contains? seen path) (warn "is written by node " (pr-str (get seen path)) " already")
+            (and (.exists f) (nil? mark)) (warn "is there already and no sketch of simpleviz's: delete it, or name another file")
+            (some? owner) (warn "is written from the sketch in " (path-from root-f owner) ": name another file")
+            (= v mark) [g (assoc seen path id)]
+            :else [(assoc-in g [:nodes id :sync-due] {:v v :format (ext-of (.getName f))}) (assoc seen path id)])))
+      [g {}]
+      nodes))))
 
 (def ^:private graph-cache
   "canonical path -> {:stamp [mtime length] :graph g :images its
@@ -648,11 +737,11 @@
      (cached-graph fk rel)
      (read-rel-graph root rel))))
 
-(defn- scan-edn
-  "Root-relative paths of the .edn files under folder `root`, sorted:
-  not a dotfile, not a fork of `suffix`. The walk never enters a
+(defn- scan-files
+  "Root-relative paths of the files under folder `root` whose name
+  `pred` takes, sorted, dotfiles left out. The walk never enters a
   dot-folder, node_modules, or a symlinked folder (so a link loop ends)."
-  [root suffix]
+  [root pred]
   (let [root-f (io/file root)
         root-p (.toPath root-f)
         descend? (fn [f]
@@ -665,11 +754,16 @@
     (->> (tree-seq descend? (fn [d] (seq (.listFiles d))) root-f)
          (filter (fn [f] (let [nm (.getName f)]
                            (and (not (str/starts-with? nm "."))
-                                (str/ends-with? (str/lower-case nm) ".edn")
+                                (pred nm)
                                 (.isFile f)))))
          (map (fn [f] (str/replace (str (.relativize root-p (.toPath f))) java.io.File/separator "/")))
-         (remove (fn [rel] (and (some? suffix) (some? (fork-base rel suffix)))))
          sort)))
+
+(defn- scan-edn
+  "scan-files of the .edn files that are no fork of `suffix`."
+  [root suffix]
+  (remove (fn [rel] (and (some? suffix) (some? (fork-base rel suffix))))
+          (scan-files root (fn [nm] (str/ends-with? (str/lower-case nm) ".edn")))))
 
 (defn pair-index
   "The reverse index (pairs/index) of every .edn under canonical folder
@@ -805,7 +899,7 @@
 
 (defn- edit-guard
   "HTTP-level rejection response for a write (/api/edit, /api/create,
-  /api/lock, /api/unlock, /api/text/save, POST /api/prefs, POST
+  /api/sketch, /api/lock, /api/unlock, /api/text/save, POST /api/prefs, POST
   /api/answers), or nil when the
   request may proceed: 403 on a foreign Origin (cross-origin write
   attempt), 415 when Content-Type isn't application/json."
@@ -965,9 +1059,11 @@
                                               #(prepare % "new"))
 
                        :else
-                       (graph-payload (read-source new-p) (.getName new)
-                                      {:editable (not (embedded/export? new-p)) :path path}
-                                      #(prepare % "new"))))))
+                       (let [editable (not (embedded/export? new-p))]
+                         (cond-> (graph-payload (read-source new-p) (.getName new)
+                                                {:editable editable :path path}
+                                                #(prepare % "new"))
+                           editable (attach-sync @root-dir path)))))))
                (catch Exception e
                  ;; :image — a picture, not a graph: a slide shows it as one
                  (cond-> {:error (ex-message e)}
@@ -990,6 +1086,40 @@
       (let [out (graph-response query-string "/api/errors")]
         (json/generate-string {:error (:error out)
                                :warnings (:warnings out [])})))))
+
+(defn- sketch-response
+  "Write a sketch to the file its node's :sync names: `data` (base64),
+  the PNG or SVG the page drew of node `id` of the graph at `path` when
+  its sketch was at version `v` (attach-sync). Refused when that is no
+  longer what is due, so neither an outdated drawing nor a file that is
+  no sketch's is ever written over anything."
+  [{:keys [path id v data]}]
+  (try
+    (refuse-embedded-compare!)
+    (let [rel (or path (root-rel))
+          {:keys [new] :as pair} (sides path nil)
+          _ (when (read-only-side? pair "new") (throw (ex-info "PNG and SVG sources are read-only" {})))
+          g (-> (parse-graph (read-source (.getPath new)))
+                (attach-media @root-dir rel)
+                (attach-sync @root-dir rel))
+          n (get-in g [:nodes id])
+          due (:sync-due n)
+          bytes (try (.decode (java.util.Base64/getDecoder) (str data))
+                     (catch IllegalArgumentException _ (throw (ex-info "data is not base64" {}))))]
+      (when-not (and (some? due) (= v (:v due)))
+        (throw (ex-info "the sketch changed, or needs no sync" {:stale true})))
+      (let [tmp (java.io.File/createTempFile "simpleviz-sketch" (str "." (:format due)))]
+        (try
+          (io/copy bytes tmp)
+          (when-not (and (= v (sketch-mark tmp))
+                         (= (= "png" (:format due)) (png/png? tmp)))
+            (throw (ex-info (str "data is not the sketch as " (:format due)) {})))
+          (finally (.delete tmp))))
+      (write-atomically! (resolve-path @root-dir (paths/resolve-ref rel (str/trim (:sync (:attrs n)))) false sync-extensions)
+                         bytes)
+      {:ok true})
+    (catch Exception e (cond-> {:error (or (ex-message e) (str e))}
+                         (:stale (ex-data e)) (assoc :stale true)))))
 
 (defn- read-json-body
   "The request body's JSON, keys keywordized, or {:parse-error msg}."
@@ -1056,16 +1186,24 @@
        :truncated (> (count fs) max-graph-choices)})
     (catch Exception e {:error (ex-message e)})))
 
+(defn- pictures-response
+  "The picture files of the served folder: {:path root-relative :src as
+  the graph at root-relative `rel` names it}."
+  [rel]
+  (let [fs (scan-files @root-dir paths/picture-path?)
+        dir (or (.getParentFile (io/file rel)) (io/file ""))]
+    {:files (mapv (fn [p] {:path p
+                           :src (str/replace (str (.relativize (.toPath dir) (.toPath (io/file p))))
+                                             java.io.File/separator "/")})
+                  (take max-graph-choices fs))
+     :truncated (> (count fs) max-graph-choices)}))
+
 ;; ---- docs: the plain-text editor for :md-ref files ----
 
 (def ^:private max-doc-bytes (* 1024 1024))
 
 ;; one save at a time: the version check and the write must not interleave
 (def ^:private save-monitor (Object.))
-
-(defn- sha1-hex [^bytes b]
-  (let [d (.digest (java.security.MessageDigest/getInstance "SHA-1") b)]
-    (apply str (map (fn [x] (format "%02x" (bit-and x 0xff))) d))))
 
 (defn- doc-file
   "The canonical .md file the root-relative `path` names (may be missing)."
@@ -1521,6 +1659,12 @@
     "/api/copy"    (post-only req #(json-response (copy-response-body body)))
     "/api/graphs"  (json-response (json/generate-string (graphs-response (query-param query-string "path")
                                                                         (query-param query-string "compare"))))
+    "/api/pictures" (json-response (json/generate-string (pictures-response (or (query-param query-string "file") (root-rel)))))
+    "/api/sketch"  (post-only req #(json-response (json/generate-string
+                                                   (let [parsed (read-json-body body)
+                                                         out (if-let [err (:parse-error parsed)] {:error err} (sketch-response parsed))]
+                                                     (log/event! "sketch" {:path (:path parsed) :id (:id parsed) :result out})
+                                                     out))))
     "/api/lock"    (post-only req #(lock-response acquire-lock! body))
     "/api/unlock"  (post-only req #(lock-response release-lock! body))
     "/api/root"      (json-response (json/generate-string {:path (root-rel) :dir (.getPath @root-dir)}))

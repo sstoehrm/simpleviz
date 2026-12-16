@@ -1,4 +1,5 @@
-(ns simpleviz.format)
+(ns simpleviz.format
+  (:require [sketch]))
 
 ;; Inspector attribute value -> hiccup (issue #32). Strings stay plain;
 ;; vectors become bullet lists; maps become lists enumerated by their
@@ -50,5 +51,7 @@
   anything with :kind and :attrs."
   [sel]
   (let [hidden (get hidden-attrs (:kind sel))]
-    (filterv (fn [[k _]] (not (and (some? hidden) (.has hidden k))))
+    (filterv (fn [[k _]] (not (or (and (some? hidden) (.has hidden k))
+                                  ;; drawn in the node, opened in the sketch editor
+                                  (and (= k "sketch") (some? (sketch/objects (:attrs sel)))))))
              (js/Object.entries (or (:attrs sel) {})))))

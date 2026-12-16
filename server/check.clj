@@ -29,6 +29,7 @@
           {:error nil
            :warnings (-> (pairs/attach g (serve/pair-context root rel nil {}))
                          (serve/attach-media root rel)
+                         (serve/attach-sync root rel)
                          :warnings)})))
     (catch Exception e
       {:error (ex-message e) :warnings []})))

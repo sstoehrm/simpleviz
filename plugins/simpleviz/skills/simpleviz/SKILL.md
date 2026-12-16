@@ -54,6 +54,9 @@ Reference files, read only when needed:
 - [reference/tables.md](reference/tables.md): tables that calculate and
   charts (formulas, formatting, data files, the chart map). Read it before
   writing or changing either.
+- [reference/sketches.md](reference/sketches.md): drawings in nodes
+  (`:sketch`), their objects, sizes and `:sync` to a picture file. Read it
+  before writing one.
 
 ## Writing a graph or md file
 
@@ -151,6 +154,9 @@ Attributes simpleviz reads:
   220 × 160 px: `.png` `.svg` `.jpg` `.jpeg` `.gif` `.webp`, a file of the
   served folder, not a web URL. Other values (`"nginx:1.27"`) are ordinary
   attributes.
+- `:sketch [{:shape :rect :at [20 20] :size [100 60]} ..]` on a node is a
+  drawing in it, which the user edits in the page. Read
+  [reference/sketches.md](reference/sketches.md) before writing one.
 - `:md-ref "docs/specs/api.md"` on a node or box names the md file that
   describes it (spec, ADR, notes); set it when such a doc exists. `.md`
   only. The element gets a dotted border and the page can edit the doc —

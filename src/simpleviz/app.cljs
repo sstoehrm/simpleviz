@@ -12,11 +12,13 @@
             [simpleviz.editor :as editor]
             [simpleviz.markdown :as markdown]
             [simpleviz.mdsource :as mdsource]
+            [simpleviz.sketchpad :as sketchpad]
             [simpleviz.slides :as slides]
             [simpleviz.vim :as vim]
             [simpleviz.manual :as manual]
             [mdlinks :as mdlinks]
             [paths :as paths]
+            [sketch :as sketch]
             [themes :as themes]))
 
 (def app-el (js/document.getElementById "app"))
@@ -50,6 +52,8 @@
    :multi nil
    ;; the video playing over the page (play!), root-relative; nil: none
    :player nil
+   ;; the sketch open over the page (sketchpad), nil: none
+   :sketch nil
    :collapsed-boxes #{} :export-menu false
    ;; a link of the md page to a graph not there yet (offer-side!):
    ;; {:path :compare :files :truncated :query :busy :error}, shown beside the page
@@ -244,7 +248,7 @@
 (defn- cancel-id-entry! []
   (swap! state assoc :id-entry nil))
 
-(declare play! player-view relayout! json-of post-json post-edit! convert-kind! delete! current-edit-target-editable? follow-ref! navigate! run-chord-action!
+(declare effective-theme sketch-editable? play! player-view open-sketch! relayout! json-of post-json post-edit! convert-kind! delete! current-edit-target-editable? follow-ref! navigate! run-chord-action!
          open-md! save-md! close-md! open-page! root-path! load-nav!
          save-if-dirty! save-before-leaving! follow-link! sync-gutter-scroll!
          follow-to! close-side! start-side! focus-md-start! show-slide! leave-present! pick! submit!
@@ -361,32 +365,40 @@
     (catch :default _ nil)))
 
 (defn- ^:async with-pictures!
-  "Graph payload `raw` (api/graph) with the pictures of its nodes, its
-  steps' too, loaded into their :picture before anything is laid out: a
+  "Graph payload `raw` (api/graph) with the pictures of its nodes and
+  their sketches, its steps' too, loaded into :picture and :pictures before anything is laid out: a
   picture's size is the node's. One that won't load leaves its node
   without, and a warning."
   [raw]
-  (let [nodes (filterv (fn [n] (some? (:picture n)))
-                       (mapcat (fn [g] (js/Object.values (or (:nodes g) {})))
-                               (into [raw] (map :graph (or (:steps raw) [])))))
+  (let [nodes (mapcat (fn [g] (js/Object.values (or (:nodes g) {})))
+                      (into [raw] (map :graph (or (:steps raw) []))))
+        ;; where each goes: [the map holding it, its key there, its
+        ;; node, what the file calls it]
+        places (vec (mapcat (fn [n]
+                              (into (if (some? (:picture n))
+                                      [[n "picture" n (str ":image " (pr-str (:image (:attrs n))))]]
+                                      [])
+                                    (mapv (fn [src] [(:pictures n) src n (str ":sketch picture " (pr-str src))])
+                                          (js/Object.keys (or (:pictures n) {})))))
+                            nodes))
         failed (js/Set.)]
     (when (> (.-size pictures) 500) (.clear pictures))
     (js-await
      (js/Promise.all
-      (mapv (fn [n]
-              (let [{:keys [path v]} (:picture n)
+      (mapv (fn [[holder slot n what]]
+              (let [{:keys [path v]} (get holder slot)
                     k (str path " " v)]
                 (when-not (.has pictures k) (.set pictures k (load-picture! path)))
                 (.then (.get pictures k)
                        (fn [pic]
                          (if (some? pic)
-                           (assoc! n :picture pic)
+                           (assoc! holder slot pic)
                            ;; not kept: the next load of the graph tries again
                            (do (.delete pictures k)
-                               (assoc! n :picture nil)
-                               (.add failed (str "node \"" (:id n) "\": :image \"" (:image (:attrs n))
-                                                 "\" is not a picture the browser shows"))))))))
-            nodes)))
+                               (assoc! holder slot nil)
+                               (.add failed (str "node \"" (:id n) "\": " what
+                                                 " is not a picture the browser shows"))))))))
+            places)))
     (when (pos? (.-size failed))
       (assoc! raw :warnings (into (vec (or (:warnings raw) [])) (js/Array.from failed))))
     raw))
@@ -723,6 +735,9 @@
           {:run (case action "copy" #(copy-selected! false) "cut" #(copy-selected! true) delete-selected!)})
         "paste" {:run #(paste! sel)}
         "rename" {:run #(start-editing! ID-FIELD id)}
+        ;; only looked at in a comparison, so nothing to open without one
+        "sketch" (when (or (some? (sketch/objects (or (:attrs sel) {}))) (sketch-editable? @state))
+                   {:run #(open-sketch! id)})
         "to-box" {:run #(convert-kind! (str "b:" id) {:op "promote" :id id})}
         "to-node" {:run #(convert-kind! (str "n:" id) {:op "demote" :id id})}
         "add-edge" {:label "add edge" :pick {:mode "connect" :from id}
@@ -903,6 +918,11 @@
                          label])))
                   ps))))))
 
+(defn- sketch-count
+  "A :sketch in a word: how many objects it holds."
+  [v]
+  (if (vector? v) (str (count v) (if (= 1 (count v)) " object" " objects")) "none"))
+
 (defn- details-view [st]
   (let [sel (:selected st)
         editable (current-edit-target-editable? st)
@@ -926,7 +946,9 @@
               (mapcat (fn [[k v]]
                         [[:dt {:key (str "ct" k)} k]
                          [:dd {:key (str "cd" k)}
-                          (str (fmt-val (:old v)) " → " (fmt-val (:new v)))]])
+                          (if (and (= k "sketch") (or (vector? (:old v)) (vector? (:new v))))
+                           (str (sketch-count (:old v)) " → " (sketch-count (:new v)))
+                           (str (fmt-val (:old v)) " → " (fmt-val (:new v))))]])
                       (js/Object.entries (:changed sel))))])
      (pairs-view sel (not (presenting? st)))
      (into [:dl]
@@ -936,6 +958,18 @@
                (if editable
                  (id-edit-row sel tgt editing)
                  [:dd {:key "d$id"} (.slice (:elk-id sel) 2)])])
+            (when (and (= (:kind sel) "node") (some? (sketch/objects (or (:attrs sel) {}))))
+              [[:dt {:key "t$sketch"} "sketch"]
+               [:dd {:key "d$sketch" :class "attr-row"}
+                [:span {:on-click (fn [_] (open-sketch! (.slice (:elk-id sel) 2)))}
+                 [:span {:class "attr-val"} (sketch-count (:sketch (:attrs sel)))]
+                 [:button {:class "attr-btn" :type "button" :title "Open the sketch"
+                           :on-click (fn [e] (.stopPropagation e) (open-sketch! (.slice (:elk-id sel) 2)))}
+                  "✎"]
+                 (when editable
+                   [:button {:class "attr-btn attr-del" :type "button" :title "Delete the sketch"
+                             :on-click (fn [e] (.stopPropagation e) (post-edit! [(editor/del-attr-op tgt "sketch")]))}
+                    "×"])]]])
             (mapcat (fn [[k v]]
                       [[:dt {:key (str "t" k)} k]
                        (if editable
@@ -1196,6 +1230,13 @@
     :on-pointerleave (fn [e]
                        (set-over-item! (.-currentTarget e) false)
                        (hide-tooltip!))
+    ;; a double click opens the sketch under it
+    :on-dblclick (fn [e]
+                   (let [item (item-at e)]
+                     (when (and (some? (:sketch (or item {}))) (nil? (:pick @state)) (nil? (:multi @state))
+                                (not (presenting? @state)))
+                       (hide-tooltip!)
+                       (open-sketch! (.slice (:id item) 2)))))
     :on-click
     (fn [e]
       ;; drag-ending clicks never arrive here: pointer capture (acquired
@@ -1260,6 +1301,7 @@
      (help-section
       "Edit"
       "When the served file is editable EDN, the floating toolbar at the bottom holds the tools for the current selection, grouped by first key with options that pop out: delete, edge direction, and pick modes such as \"add edge\" (click the other element on the canvas, then name the edge; Esc cancels). New nodes and boxes are created by name: the prompt types a name, and the id is derived from it — lowercased, illegal characters turned into dashes; name::type also sets the type. With nothing selected it creates a standalone node or box. A :ref attribute naming another graph file (relative path) makes \"follow ref\" open it — in a suffix comparison (simpleviz graph.edn next) it opens that file's own comparison; the trail at the top leads back. Following a ref to an .edn file that does not exist yet creates it as an empty graph — in a comparison the side picked by the old|new toggle."
+      "A node can hold a sketch: a s with the node selected, or a double click on its sketch, opens it large. Draw rectangles, ellipses, lines, arrows, text and pen strokes, or place pictures of the served folder; drag an object to move it, its handles to resize it (Shift keeps the proportions), double-click a shape to type into it. Every change is saved to the file as the node's :sketch. Size is the pixels it takes in the node; Sync to writes it to a .png or .svg whenever it changes, while the graph is open here, and never over a picture it didn't write."
       "In the inspector, click a value or its ✎ to edit it inline — Enter commits, Shift+Enter inserts a line break, Escape cancels. × deletes an attribute; the key/value row at the bottom adds one. Ctrl+Z or ↶ undoes the last edit."
       "\"open md\" (f m) opens the markdown file a node's or box's :md-ref names in a text panel on the right; ⤢ makes it fill the window, Esc docks it again. Ctrl+S or Save writes it, and so does closing it (×) or opening another; a missing file is created on the first save. Format (while editing the text, an md page's too) tidies the markdown — headings, tables, bullets, blank lines and trailing spaces, code left as it is — Ctrl+Z (u in vi mode) undoes it. If the file changes on disk while you have unsaved edits, the panel says so — Reload takes the file, Overwrite keeps yours."
       "vi (top of a doc's text) turns on vi keys for the text of every doc, until you turn them off: Esc for normal mode, i a I A o O for insert; h j k l w b e W B E 0 ^ $ gg G f t F T ; , { } / ? n N move, with a count too; d c y take a motion or a text object (iw aw i\" a\" i( a( i[ i{ …), dd cc yy D C Y; x X s S r J ~ p P edit, v and V select, u and Ctrl+R undo and redo, . repeats. :w saves, :q closes the doc panel — on an md page it shows the text read — :wq does both, :12 goes to line 12. A bare Esc in normal mode still docks the panel; :q! drops unsaved edits first.")
@@ -1271,7 +1313,7 @@
       "Present shows the page as slides: a line of just --- starts the next one, and a slide whose first line is > [text](path) — > and just a link, any other > line stays a quote; >> works too — shows that graph, md file, picture or video beside its text (a graph link with ?compare=next shows it compared with its fork). → or space steps forward, ← back, Home and End jump; Esc leaves. The graph can be hovered, inspected, panned and collapsed, not edited. A slide whose first line is ?? name asks a question: its - [ ] lines are the choices, [x] the right one; ??? asks for Submit before → goes on, then shows the right choice and the explanation indented under the one picked. The answers are kept in talk.answers.edn beside talk.md.")
      (help-section
       "Keys"
-      "Chords act on the selection, when no text field has focus (the toolbar buttons show them); the first key opens a pop-out of what comes next, which can be clicked too: d d delete · e 1/2/3/4 edge direction → ← ↔ — · c s / c t change an edge's source / target · c b turn the selected node into a box (it keeps its edges) · c n turn the selected box into a node, what it held beside it and connected to it · a e add edge · a b add to box (node) or add a box as member (box) · a n add a node as member (box) — either moves it out of the box it was in · n n n new node (connected to the selected node, or inside the selected box) · n n b new box (inside the selected box) · n n s new node in the selection's box · n n c / n n i new node in the selection's box, connected from / to it · n n e split the selected edge with a new node · n b wrap the selection in a new box · r r rename the id · r n take a node out of the selected box · r b take the selected node out of its box · f r follow the selection's :ref · f p follow the selection's pair (f p 1–9 with several) · f m open the selection's :md-ref doc (Ctrl+S saves it) · s s select mode: click nodes and boxes to add or drop them · s a select all · s r select by dragging a rectangle · then y y copy / x x cut / d d delete them — a box with what it holds, and the edges among them all · p p paste what was copied or cut, here or in another graph (into the selected box; a taken id gets -1). Esc cancels a pending chord and ends select mode; ? toggles this help; Ctrl+Z undoes.")
+      "Chords act on the selection, when no text field has focus (the toolbar buttons show them); the first key opens a pop-out of what comes next, which can be clicked too: d d delete · e 1/2/3/4 edge direction → ← ↔ — · c s / c t change an edge's source / target · c b turn the selected node into a box (it keeps its edges) · c n turn the selected box into a node, what it held beside it and connected to it · a e add edge · a s open the node's sketch · a b add to box (node) or add a box as member (box) · a n add a node as member (box) — either moves it out of the box it was in · n n n new node (connected to the selected node, or inside the selected box) · n n b new box (inside the selected box) · n n s new node in the selection's box · n n c / n n i new node in the selection's box, connected from / to it · n n e split the selected edge with a new node · n b wrap the selection in a new box · r r rename the id · r n take a node out of the selected box · r b take the selected node out of its box · f r follow the selection's :ref · f p follow the selection's pair (f p 1–9 with several) · f m open the selection's :md-ref doc (Ctrl+S saves it) · s s select mode: click nodes and boxes to add or drop them · s a select all · s r select by dragging a rectangle · then y y copy / x x cut / d d delete them — a box with what it holds, and the edges among them all · p p paste what was copied or cut, here or in another graph (into the selected box; a taken id gets -1). Esc cancels a pending chord and ends select mode; ? toggles this help; Ctrl+Z undoes.")
      (help-section
       "Steps"
       ":steps in the file lists states of the graph, each an editscript change of the one before ([path op value], op :+ :- :r). Steps (bottom left) shows them — click one, or ◂ ▸; the page animates the change. + adds a step after the one shown: while a step shows, your edits change that step, and the steps after it build on it. Its name, its edits as text (Save, Ctrl+Enter) and delete are under the list. compare with shows what changes from another step to the one shown, read-only, styled like a comparison with a fork; × stops. Presenting, a graph with steps has Next at the bottom right; a slide link with ?step=2 (a number, start or a step's name) shows that step, ?step=1..3 compares step 1 with step 3.")
@@ -2269,7 +2311,8 @@
    ;; the inspector: beside the graph of an md page too, not beside a docked doc
    (when (and (some? (:selected st)) (or (nil? (:md st)) split))
      (details-view st))
-   (when (some? (:player st)) (player-view (:player st)))]))
+   (when (some? (:player st)) (player-view (:player st)))
+   (when (some? (:sketch st)) (sketchpad/view st))]))
 
 (defn- app-view [st]
   (if (some? (:print st))
@@ -2459,6 +2502,33 @@
         (cond old-ok "old" new-ok "new" :else current)))
     "new"))
 
+;; "path node version" of the sketches being synced, and of those that
+;; failed, which are not tried again
+(def ^:private synced (js/Set.))
+
+(defn- ^:async sync-sketches!
+  "Write each sketch of graph g, the file as written, that its :sync file
+  doesn't hold yet to that file: drawn here, as the server draws nothing."
+  [g]
+  (doseq [n (js/Object.values (:nodes g))]
+    (when-let [{:keys [v format]} (:sync-due n)]
+      (let [k (str (:path g) " " (:id n) " " v)]
+        (when-not (.has synced k)
+          (.add synced k)
+          (let [err (try
+                      (let [{:keys [svg] cnv :canvas} (canvas/sketch-file (:attrs n) (or (:pictures n) {}) (effective-theme g nil "light") format v)
+                            u8 (if (some? svg)
+                                 (.encode (js/TextEncoder.) svg)
+                                 (let [blob (js-await (js/Promise. (fn [ok] (.toBlob cnv ok "image/png"))))]
+                                   (png/embed-text (js/Uint8Array. (js-await (.arrayBuffer blob))) "simpleviz-sketch" v)))
+                            out (js-await (.json (js-await (post-json "api/sketch" {:path (:path g) :id (:id n) :v v
+                                                                                   :data (png/bytes->base64 u8)}))))]
+                        (if (:stale out) nil (:error out)))
+                      (catch :default e (or (.-message e) (str e))))]
+            (if (some? err)
+              (swap! state assoc :notice (str "The sketch of \"" (:name n) "\" was not written to " (:sync (:attrs n)) ": " err))
+              (.delete synced k))))))))
+
 (defn ^:async reload!
   "Load the graph of file query `q` (file-query when it was asked) — and
   show it only when the page still shows that file: a side graph closed
@@ -2531,7 +2601,11 @@
                                                  (not= (:name b) keep-open))
                                         (:name b)))
                                     (:boxes g))))))
-              (js-await (relayout!)))))))
+              (js-await (relayout!))
+              (when (and (:editable g) (nil? (:compare g)) (not (presenting? @state))
+                         ;; an export writes its own file only (server/browser.clj)
+                         (not (.-simplevizExporting js/window)))
+                (js-await (sync-sketches! (first states)))))))))
     (catch :default e
       (js/console.error "Reload failed:" e)
       (reset! last-mtime nil)
@@ -2793,6 +2867,15 @@
   a click beside it."
   [path]
   (swap! state assoc :player {:path path :error false}))
+
+(defn- sketch-editable? [st]
+  (and (current-edit-target-editable? st) (nil? (:compare (:graph st))) (nil? (:step-compare st))))
+
+(defn- open-sketch!
+  "Open the sketch of node `id` over the page — to look at only where
+  the graph can't be edited, or two versions show at once."
+  [id]
+  (sketchpad/open! id (not (sketch-editable? @state))))
 
 (defn- close-player! [] (swap! state assoc :player nil))
 
@@ -4026,6 +4109,7 @@
     (cond
       ;; a video over the page has the keys
       (some? (:player @state)) (when (= (.-key e) "Escape") (close-player!))
+      (some? (:sketch @state)) (sketchpad/key! e)
 
       (and (or (.-ctrlKey e) (.-metaKey e))
            (= (.toLowerCase (.-key e)) "s")
@@ -4096,6 +4180,9 @@
         (canvas/set-grid! (when on manual/GRID)))
       (when (or (not= (arranging? old) on) (and on (not (identical? (:placed old) (:placed new)))))
         (canvas/set-handles! (when on (manual/end-points (:placed new))))))))
+(sketchpad/init! {:state state :post! post-edit! :file-url file-url})
+;; the sketch open follows the file
+(add-watch state :sketch (fn [_ _ old new] (when-not (identical? (:graph old) (:graph new)) (sketchpad/adopt!))))
 (rerender!)
 ;; your theme must be in before the first graph paints
 ;; the server hears what to watch once the page knows what it shows:

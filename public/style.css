@@ -279,7 +279,10 @@ body:has(#print) :is(#canvas-wrap, #app) { position: static; }
 .print-page + .print-page { break-before: page; }
 #print .halves .print-slide { flex: 0 0 50%; padding: 8vh 4vw; border-right: 1px solid var(--panel-divider); }
 #print .print-side { flex: 0 0 50%; overflow: hidden; }
-.print-slide .ask-submit-row { display: none; }
+.print-slide { overflow: hidden; }
+.print-page :is(.ask-submit-row, .chart-toggle) { display: none; }
+.print-page .chart-head { padding-right: 0; }
+.print-slide .chart-svg { max-height: 58vh; }
 /* a page per step of a graph: which one, where presenting shows Next */
 .print-steps { position: absolute; right: 20px; bottom: 18px; display: flex; gap: 8px; align-items: baseline;
                max-width: 560px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

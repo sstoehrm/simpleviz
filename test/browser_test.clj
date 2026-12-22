@@ -1296,3 +1296,17 @@
                  " return {ro: st().sketch.ro, tools: !!$('.sketch-tools'), objs: st().sketch.objs.length}; })()")
             :extra {"g-next.edn" "{:nodes {:a {:sketch [{:shape :rect :at [10 10] :size [300 200]}]} :b {}}}"}
             :at "?compare=next")))))
+
+(deftest a-pdf-page-with-a-chart-has-no-controls-and-fits
+  ;; paper: no Table button to press, no scrollbar, the chart all visible
+  (with-real-browser
+    (is (= {:toggle "none" :bars 0 :over 0 :chart true}
+           (eval-on-served-page
+            path "deck.md" (str "# Sales\n\n| q | tea |\n|---|---:|\n| Q1 | 120 |\n| Q2 | 140 |\n\n"
+                                "```simpleviz-chart-table\n{:kind :bar :x :a :y [:b] :title \"Tea\"}\n```\n")
+            (str "(async () => { await window.simplevizExport({format: 'pdf'});"
+                 " const s = document.querySelector('.print-slide'), c = s.querySelector('.chart-svg');"
+                 " return {toggle: getComputedStyle(s.querySelector('.chart-toggle')).display,"
+                 "  bars: s.offsetWidth - s.clientWidth, over: s.scrollHeight - s.clientHeight,"
+                 "  chart: !!c && c.getBoundingClientRect().height > 200}; })()")
+            :size browser/slide-size)))))

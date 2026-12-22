@@ -132,11 +132,12 @@
                       (assoc e :diff "added")))
               (assoc consumed k (inc i))]))
          [[] {}] (:edges new-g))
-        removed (into []
-                      (mapcat (fn [[k es]]
-                                (map (fn [e] (assoc e :diff "removed"))
-                                     (drop (get consumed k 0) es))))
-                      (sort-by (fn [[k _]] (pr-str k)) old-by))]
+        ;; the sort key computed once per leftover, not on every comparison
+        removed (->> old-by
+                     (keep (fn [[k es]]
+                             (when-let [left (seq (drop (get consumed k 0) es))] [(pr-str k) left])))
+                     (sort-by first)
+                     (into [] (comp (mapcat second) (map (fn [e] (assoc e :diff "removed"))))))]
     (vec (map-indexed (fn [i e] (assoc e :id (str "e" i)))
                       (into matched+added removed)))))
 

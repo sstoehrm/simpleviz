@@ -485,3 +485,21 @@
       (assert/deepEqual (end-anchor p "n:a" {:x 63 :y 75}) ["bottom" 20])
       (assert/deepEqual (end-anchor p "n:a" {:x 30 :y 41}) ["left" 10] "not into the corner")
       (assert/deepEqual (end-anchor p "n:a" {:x 55 :y 10}) ["top" 20]))))
+
+(test "a drag step over a big graph stays quick: cells set and elements placed in linear time"
+  (fn []
+    (let [n 4000
+          ids (mapv (fn [i] (str "x" i)) (range n))
+          g {:nodes (into {} (map (fn [id] [id {:id id}]) ids)) :edges [] :boxes [] :boxes-by-name {} :parent-of {}}
+          cells (into {} (map-indexed (fn [i id] [(str "n:" id) [(* 4 (js-mod i 64)) (* 3 (js/Math.floor (/ i 64)))]]) ids))
+          layout {:id "root" :edges []
+                  :children (mapv (fn [id] {:id (str "n:" id) :x 0 :y 0 :width 40 :height 30}) ids)}
+          t0 (js/performance.now)
+          g' (with-cells g cells)
+          p (place layout g')
+          ms (- (js/performance.now) t0)]
+      (assert/deepEqual (:pos (get (:nodes g') "x65")) [4 3])
+      (assert/ok (nil? (:pos (get (:nodes g) "x65"))) "the graph passed in is left alone")
+      (assert/equal (:x (nth (:children p) 65)) 120)
+      ;; copying the nodes for each cell took seconds here
+      (assert/ok (< ms 500) (str "took " ms " ms")))))

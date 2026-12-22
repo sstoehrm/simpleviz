@@ -77,7 +77,8 @@
   vector form; nil when the key is absent."
   [root section]
   (when-let [v (find-val root #(= % section))]
-    (when-not (map? (z/sexpr v))
+    ;; the tag tells for a plain map; building a big section's form is slow
+    (when-not (or (= :map (z/tag v)) (map? (z/sexpr v)))
       (fail! (str "pre-v2 vector form: convert " (name section) " to map form to edit")))
     v))
 
@@ -126,14 +127,18 @@
   (let [path (path-of kloc)]
     (z/remove (at-path (z/remove (right-form kloc)) path))))
 
+(defn- put-in-entry
+  "zloc `entry`, an element's value, with `attr` set to v; the zloc
+  returned is somewhere in the entry."
+  [entry attr v]
+  (if (nil? (z/sexpr entry))
+    (z/replace entry {attr v})
+    (if-let [av (find-val entry #(= % attr))]
+      (z/replace av v)
+      (-> entry (z/append-child attr) (z/append-child v)))))
+
 (defn- put-attr [text section id attr v]
-  (let [entry (entry-val (zroot text) section id)]
-    (z/root-string
-     (if (nil? (z/sexpr entry))
-       (z/replace entry {attr v})
-       (if-let [av (find-val entry #(= % attr))]
-         (z/replace av v)
-         (-> entry (z/append-child attr) (z/append-child v)))))))
+  (z/root-string (put-in-entry (entry-val (zroot text) section id) attr v)))
 
 (defn- flat-text
   "A map as EDN on one line, as the files here are written: no commas."
@@ -163,12 +168,15 @@
       (put-lines text section id attr v)
       (put-attr text section id attr v))))
 
+(defn- del-in-entry
+  "zloc `entry`, an element's value, without `attr`; fails when it has
+  none. The zloc returned is somewhere in the file."
+  [entry attr]
+  (remove-pair (or (when (some? (z/sexpr entry)) (find-key entry #(= % attr)))
+                   (fail! (str "no attribute " attr " to delete")))))
+
 (defn del-attr [text {:keys [section id attr]}]
-  (let [entry (entry-val (zroot text) section id)]
-    (when (nil? (z/sexpr entry)) (fail! (str "no attribute " attr " to delete")))
-    (let [k (or (find-key entry #(= % attr))
-                (fail! (str "no attribute " attr " to delete")))]
-      (z/root-string (remove-pair k)))))
+  (z/root-string (del-in-entry (entry-val (zroot text) section id) attr)))
 
 (defn- parsed [text]
   (try (edn/read-string text) (catch Exception _ (fail! "file does not parse as EDN"))))
@@ -888,11 +896,71 @@
       "paste" (paste text o)
       (fail! (str "unknown op " (pr-str op-name))))))
 
+(defn- attr-op?
+  "Does `op` set or delete one attribute? Not a :sketch, which set-attr
+  lays out by its column in the file."
+  [op]
+  (and (contains? #{"set-attr" "del-attr"} (:op op)) (not= "sketch" (:attr op))))
+
+(defn- edit-entry
+  "Node `entry`, an element's value, after attribute ops `ops` (norm-op'd)."
+  [entry ops]
+  (reduce (fn [entry {:keys [op attr value fallback]}]
+            (let [loc (z/of-node entry)]
+              ;; of-node wraps the form in a root of its own
+              (-> (if (= op "set-attr") (put-in-entry loc attr (edn-value value fallback)) (del-in-entry loc attr))
+                  z/root n/children first)))
+          entry ops))
+
+(defn- edit-entries
+  "Root zloc `root` after `by-id`'s attribute ops, {id [op ..]}, on
+  elements of `section`, in one walk over it."
+  [root section by-id]
+  (let [id-of (if (= section :edges)
+                (fn [k] (when (and (vector? k) (= 2 (count k))) (mapv ident->str k)))
+                (fn [k] (when (or (keyword? k) (string? k)) (ident->str k))))]
+    (loop [last (or (sect-val root section) (unknown! section (key (first by-id))))
+           k (down-form last)
+           todo by-id]
+      (cond
+        (empty? todo) (root-loc last)
+        (nil? k) (unknown! section (key (first todo)))
+        :else (let [v (right-form k)
+                    id (id-of (z/sexpr k))
+                    ops (get todo id)
+                    v (if (some? ops) (z/replace v (edit-entry (z/node v) ops)) v)]
+                (recur v (right-form v) (dissoc todo id)))))))
+
+(defn- apply-attr-ops
+  "Text after `ops`, all attr-op?, parsed once: arranging by hand writes
+  a :pos per element, and a parse each took minutes in a big file."
+  [text ops]
+  (z/root-string
+   (reduce (fn [root [section ops]]
+             (when-not (contains? #{:nodes :edges :boxes} section)
+               (fail! (str "unknown section " (pr-str section))))
+             (edit-entries root section (group-by :id ops)))
+           (zroot text)
+           (group-by :section (map norm-op ops)))))
+
+(defn apply-all
+  "Text after ops, in order; fails like the first op that does."
+  [text ops]
+  (reduce (fn [text run]
+            (or (when (and (next run) (attr-op? (first run)))
+                  ;; ops are grouped by element there, so on a failure go
+                  ;; one by one: the first bad op names the problem
+                  (try (apply-attr-ops text run)
+                       (catch clojure.lang.ExceptionInfo e
+                         (when-not (:edit-error (ex-data e)) (throw e)))))
+                (reduce apply-op text run)))
+          text (partition-by attr-op? ops)))
+
 (defn apply-ops
   "Apply a batch of ops to text, atomically: on any failure, return
   {:error msg} without partial mutation. On success, {:text new-text}."
   [text ops]
   (try
-    {:text (reduce apply-op text ops)}
+    {:text (apply-all text ops)}
     (catch clojure.lang.ExceptionInfo e
       (if (:edit-error (ex-data e)) {:error (ex-message e)} (throw e)))))

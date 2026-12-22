@@ -1,5 +1,5 @@
 (ns edit-test
-  (:require [clojure.test :refer [deftest is]]
+  (:require [clojure.test :refer [deftest is testing]]
             [clojure.edn]
             [clojure.string]
             [edit]
@@ -885,3 +885,47 @@
          (read-edn (:text (edit/apply-ops "{:nodes {:a nil}}" [{:op "promote" :id "a"}])))))
   (is (= {:nodes {:a {}} :boxes {}}
          (read-edn (:text (edit/apply-ops "{:boxes {:a {:components []}}}" [{:op "demote" :id "a"}]))))))
+
+(def ^:private batch-file
+  (str "{:nodes {:a {:pos [0 0] :x 1} ; first\n"
+       "         #_:gone \"b\" {:name \"B\"}\n"
+       "         :c nil\n"
+       "         :d {#_#_:pos [9 9] :pos [1 1]}}\n"
+       " :edges {[:a :b] {:direction :->}\n"
+       "         [:c :d] nil}\n"
+       " :boxes {:z {:components [:a] :pos [4 4]}}}"))
+
+(def ^:private batch-ops
+  [{:op "set-attr" :section "nodes" :id "a" :attr "pos" :value "[1 2]" :fallback false}
+   {:op "set-attr" :section "nodes" :id "b" :attr "pos" :value "[3 4]" :fallback false}
+   {:op "set-attr" :section "nodes" :id "c" :attr "pos" :value "[5 6]" :fallback false}
+   {:op "set-attr" :section "nodes" :id "c" :attr "name" :value "plain" :fallback true}
+   {:op "del-attr" :section "nodes" :id "a" :attr "x"}
+   {:op "del-attr" :section "nodes" :id "d" :attr "pos"}
+   {:op "set-attr" :section "edges" :id ["a" "b"] :attr "ends" :value "[nil [:top 3]]" :fallback false}
+   {:op "set-attr" :section "edges" :id ["c" "d"] :attr "name" :value "e" :fallback true}
+   {:op "del-attr" :section "boxes" :id "z" :attr "pos"}])
+
+(deftest a-batch-of-attribute-edits-gives-what-one-by-one-gives
+  (is (= {:text (reduce edit/apply-op batch-file batch-ops)}
+         (edit/apply-ops batch-file batch-ops)))
+  (testing "with other ops between them"
+    (let [ops (-> (subvec batch-ops 0 3)
+                  (conj {:op "add-node" :id "n"}
+                        {:op "set-attr" :section "nodes" :id "n" :attr "pos" :value "[7 7]" :fallback false})
+                  (into (subvec batch-ops 3)))]
+      (is (= {:text (reduce edit/apply-op batch-file ops)} (edit/apply-ops batch-file ops)))))
+  (testing "a failing op fails the batch with its own message"
+    (doseq [bad [{:op "set-attr" :section "nodes" :id "nope" :attr "x" :value "1" :fallback false}
+                 {:op "del-attr" :section "nodes" :id "b" :attr "x"}
+                 {:op "set-attr" :section "nodes" :id "a" :attr "x" :value "[" :fallback false}
+                 {:op "set-attr" :section "nodes" :id "a" :attr "no good" :value "1" :fallback false}]]
+      (is (= (:error (edit/apply-ops batch-file [bad]))
+             (:error (edit/apply-ops batch-file (conj batch-ops bad))))))))
+
+(deftest a-batch-of-attribute-edits-parses-the-file-once
+  ;; turning manual layout on writes a :pos per top-level element
+  (let [parses (atom 0) zroot edit/zroot]
+    (with-redefs [edit/zroot (fn [t] (swap! parses inc) (zroot t))]
+      (edit/apply-ops batch-file batch-ops))
+    (is (= 1 @parses))))

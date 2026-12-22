@@ -148,3 +148,14 @@
 (deftest a-step-without-edits-gets-them
   (let [out (run "{:nodes {:a nil}\n :steps [{:name \"one\"}]}" [{:op "add-node" :id "b"}] 1)]
     (is (= [[[:nodes :b] :+ nil]] (:edits (first (:steps (edn/read-string out))))))))
+
+(deftest a-batch-at-a-step-gives-what-one-by-one-gives
+  (let [ops [{:op "set-attr" :section "nodes" :id "api" :attr "pos" :value "[1 2]" :fallback false}
+             {:op "add-node" :id "x"}
+             {:op "set-attr" :section "nodes" :id "x" :attr "pos" :value "[3 4]" :fallback false}
+             {:op "rename-step" :step 1 :name "renamed"}
+             {:op "del-attr" :section "nodes" :id "x" :attr "pos"}]
+        states #(:states (steps/states (edn/read-string %)))
+        one-by-one (reduce (fn [t op] (run t [op] 1)) file-text ops)]
+    (is (= (states one-by-one) (states (run file-text ops 1))))
+    (is (= one-by-one (run file-text ops 1)))))

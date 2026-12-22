@@ -83,7 +83,14 @@
 (defn with-cells
   "Graph g with each elk id of `cells` ({id [col row]}) at its cell."
   [g cells]
-  (reduce (fn [g [id cell]] (with-pos g id cell)) g cells))
+  ;; both maps copied once: with-pos would copy one per cell
+  (let [nodes (merge {} (:nodes g))
+        boxes (merge {} (:boxes-by-name g))]
+    (doseq [[id cell] cells]
+      (let [m (if (.startsWith id "n:") nodes boxes)
+            k (.slice id 2)]
+        (assoc! m k (assoc (get m k) :pos cell))))
+    (assoc g :nodes nodes :boxes-by-name boxes)))
 
 (defn snapshot
   "{elk-id [col row]}: the cell nearest each top-level element of a
@@ -187,12 +194,27 @@
        {u (get ct u) w (if (< (get cs w) (get ct w)) (get t w) (end t w))}])))
 
 (defn- crosses?
-  "Does the level or plumb leg from p to q run through rect r's inside?"
-  [[p q] r]
-  ;; a: the axis the leg stays put on, b the one it runs along
-  (let [[a b] (if (= (:y p) (:y q)) ["y" "x"] ["x" "y"])]
-    (and (< (get r a) (get p a) (end r a))
-         (< (max (min (get p b) (get q b)) (get r b)) (min (max (get p b) (get q b)) (end r b))))))
+  "Does the level or plumb leg from p to q run through rect r's inside?
+  Asked for every edge and element on each step of a drag:
+  fields read directly, as (:x p) compiles to a generic lookup."
+  [p q r]
+  (let [px (.-x p) py (.-y p) qx (.-x q) qy (.-y q)
+        x0 (.-x r) y0 (.-y r) x1 (+ x0 (.-width r)) y1 (+ y0 (.-height r))]
+    (if (identical? py qy)
+      (and (< y0 py) (< py y1)
+           (< (js/Math.max (js/Math.min px qx) x0) (js/Math.min (js/Math.max px qx) x1)))
+      (and (< x0 px) (< px x1)
+           (< (js/Math.max (js/Math.min py qy) y0) (js/Math.min (js/Math.max py qy) y1))))))
+
+(defn- runs-through?
+  "Does the line through points `pts` (a vector) run through rect r's
+  inside?"
+  [pts r]
+  (let [n (dec (.-length pts))]
+    (loop [i 0]
+      (cond (>= i n) false
+            (crosses? (aget pts i) (aget pts (inc i)) r) true
+            :else (recur (inc i))))))
 
 (defn- holds?
   "Does rect r hold rect q?"
@@ -304,8 +326,7 @@
                     fs (map (fn [p] [fs p]) (free-ports t f fs))
                     :else (map (fn [p] [p ft]) (free-ports s f ft)))
         lines (mapcat (fn [[ps pt]] (if-let [j (joins ps pt)] [j] (detours ps pt))) pairs)
-        blocked? (fn [pts] (let [ls (vec (legs pts))]
-                             (boolean (some (fn [r] (some #(crosses? % r) ls)) blockers))))
+        blocked? (fn [pts] (.some blockers (fn [r] (runs-through? pts r))))
         score (fn [pts] [(if (blocked? pts) 1 0) (- (count pts) 2) (path-length pts)])
         better? (fn [[a1 a2 a3] [b1 b2 b3]]
                   (or (< a1 b1) (and (= a1 b1) (or (< a2 b2) (and (= a2 b2) (< a3 b3))))))]
@@ -318,8 +339,8 @@
   "Edge e from rect s to rect t: level through the rows they share, else
   plumb through the columns they share, else bent once at a right angle
   — leaving s along the longer way to t first — else straight border to
-  border. The first of these that runs through none of `obstacles` (but
-  s, t and the boxes holding them) wins, else the first. The `n` edges
+  border. The first of these that runs through none of `obstacles`
+  (vectors of rects; but s, t and the boxes holding them) wins, else the first. The `n` edges
   between the same two share the range evenly, e the `i`th. An end put
   on a side — `es` on s, `et` on t, [side off] — stays there: see
   fixed-route, which s and t block too."
@@ -330,16 +351,15 @@
         ;; s, t and the boxes holding them: every rect holds itself
         in-way (fn [r] (not (or (holds? r s) (holds? r t))))]
     (if (or (some? es) (some? et))
-      (line-edge e (fixed-route s t es et f (concat [s t] (filter in-way obstacles))))
+      (line-edge e (fixed-route s t es et f (into [s t] (mapcat #(.filter % in-way)) obstacles)))
       (let [routes (keep identity [(some (fn [axis] (when-let [[lo hi] (shared s t axis)]
                                                       (facing-ends s t axis (+ lo (* f (- hi lo))))))
                                          ["y" "x"])
                                    (elbow s t (not wide) f)
                                    (elbow s t wide f)])
             clear? (fn [pts]
-                     (let [ls (vec (legs pts))]
-                       (not (some (fn [r] (and (in-way r) (some #(crosses? % r) ls)))
-                                  obstacles))))]
+                     (not (.some obstacles
+                                 (fn [rs] (.some rs (fn [r] (and (runs-through? pts r) (in-way r))))))))]
         (line-edge e (or (first (filter clear? routes))
                          (first routes)
                          [(border-point s (center t)) (border-point t (center s))]))))))
@@ -388,15 +408,14 @@
   (let [cell (fn [c] (some-> (pos-of g (:id c)) (cell->xy origin)))
         bottom (reduce max (:y origin) (keep (fn [c] (when-let [p (cell c)] (+ (:y p) (:height c)))) kids))
         strip-y (up-to-grid (+ bottom STRIP-GAP))]
-    (loop [cs kids x (:x origin) out []]
-      (if (empty? cs)
+    ;; x: where the next one without a cell goes
+    (loop [i 0 x (:x origin) out #js []]
+      (if (>= i (count kids))
         out
-        (let [c (first cs)]
-          (if-let [p (cell c)]
-            (recur (rest cs) x (conj out (merge c p)))
-            (recur (rest cs)
-                   (up-to-grid (+ x (:width c) STRIP-GAP))
-                   (conj out (assoc c :x x :y strip-y)))))))))
+        (let [c (nth kids i)
+              p (cell c)]
+          (.push out (merge c (or p {:x x :y strip-y})))
+          (recur (inc i) (if (some? p) x (up-to-grid (+ x (:width c) STRIP-GAP))) out))))))
 
 (defn- place-box
   "Box `b` with its contents placed — innermost first, as their sizes
@@ -496,7 +515,7 @@
                                 st (top-id po s) tt (top-id po t)]
                             (.set seen kp (inc i))
                             (assoc (route-edge e (.get rects s) (.get rects t) i (get totals kp)
-                                               (concat tops (.get inside st) (when (not= st tt) (.get inside tt)))
+                                               (filterv some? [tops (.get inside st) (when (not= st tt) (.get inside tt))])
                                                (get (get ends-of (:id e)) s) (get (get ends-of (:id e)) t))
                                    :container "root" :routed true)))))
                     (or (:edges layout) []))

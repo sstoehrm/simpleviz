@@ -267,30 +267,38 @@
     (write-edits text step v)))
 
 (defn- edit-at-step
-  "Text with graph op `op` applied to state k: step k's edits become the
-  diff from state k-1 to the result."
-  [text k op]
+  "Text with graph ops `ops` applied to state k: step k's edits become
+  the diff from state k-1 to the result."
+  [text k ops]
   (let [prev (state-of text (dec k))
-        after (edn/read-string (edit/apply-op (state-text text k) op))]
+        after (edn/read-string (edit/apply-all (state-text text k) ops))]
     (write-edits text k (e/get-edits (e/diff prev after {:algo :quick})))))
 
 (def ^:private step-ops
   {"add-step" add-step "delete-step" delete-step
    "rename-step" rename-step "set-step-edits" set-step-edits})
 
-(defn- apply-op [step text op]
-  (let [f (get step-ops (:op op))]
-    (cond
-      (some? f) (f text op)
-      ;; the theme belongs to the file, not to a state of it
-      (or (nil? step) (zero? step) (= "set-theme" (:op op))) (edit/apply-op text op)
-      :else (edit-at-step text step op))))
+(defn- target
+  "What `op` edits: the :steps themselves, the :file, or the :state shown."
+  [step op]
+  (cond (contains? step-ops (:op op)) :steps
+        ;; the theme belongs to the file, not to a state of it
+        (or (nil? step) (zero? step) (= "set-theme" (:op op))) :file
+        :else :state))
+
+(defn- apply-run
+  "Text after `ops`, a run of the same target."
+  [step text ops]
+  (case (target step (first ops))
+    :steps (reduce (fn [t op] ((get step-ops (:op op)) t op)) text ops)
+    :file (edit/apply-all text ops)
+    :state (edit-at-step text step ops)))
 
 (defn apply-ops
   "Apply a batch of ops to text atomically, graph ops to state `step`
   (nil or 0: the file itself): {:text new-text} or {:error msg}."
   [text ops step]
   (try
-    {:text (reduce (partial apply-op step) text ops)}
+    {:text (reduce (partial apply-run step) text (partition-by (partial target step) ops))}
     (catch clojure.lang.ExceptionInfo ex
       (if (:edit-error (ex-data ex)) {:error (ex-message ex)} (throw ex)))))

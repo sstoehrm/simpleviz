@@ -108,21 +108,19 @@
                                                               {:format "svg" :theme "nord" :timeout-ms 10000})))))
         (finally (srv/server-stop! stop))))))
 
-(defn- profiles-in [dir]
-  (set (map str (fs/glob dir "simpleviz-export-*"))))
-
 (deftest a-browser-that-cannot-start-is-a-clear-error-and-leaves-nothing
   ;; executable, but no program: exec itself fails
   (let [fake (str (fs/create-temp-file {:prefix "not-a-browser"}))
-        tmp (System/getProperty "java.io.tmpdir")
-        before (profiles-in tmp)]
+        ;; its own: other tests' browsers keep their profiles in the shared one
+        parent (str (fs/create-temp-dir {:prefix "profiles"}))]
     (spit fake "just text\n")
     (fs/set-posix-file-permissions fake "rwx------")
     (try
-      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"^could not start not-a-browser"
-                            (browser/with-browser fake (fn [_ _] :unreachable))))
-      (is (= before (profiles-in tmp)) "no profile folder left")
-      (finally (fs/delete fake)))))
+      (with-redefs [browser/profile-parent (constantly parent)]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"^could not start not-a-browser"
+                              (browser/with-browser fake (fn [_ _] :unreachable)))))
+      (is (empty? (fs/list-dir parent)) "no profile folder left")
+      (finally (fs/delete fake) (fs/delete-tree parent)))))
 
 (deftest a-browser-that-never-answers-times-out-with-its-last-stderr-lines
   ;; starts, says something, never answers on its debugging pipe

@@ -104,6 +104,13 @@ own port, so live reload doesn't work through a tunnel on another port. This is 
 
 ## CI and releases
 
+`bb test` runs the Clojure tests as several processes at once
+(`tools/run_tests.clj`): `launcher-test` first and alone, since its
+`clean-all` stops every simpleviz of the checkout, then the browser tests in
+three parts beside the export tests and all the rest. It finds every
+`test/*_test.clj` by itself. Tests in different files, and any two browser
+tests, can run at the same time, so they must not share files or ports.
+
 CI (`bb test`, then `bb jar:smoke`) runs on every push to main and every
 pull request (`.github/workflows/ci.yml`), once per babashka version in its
 matrix: only the latest babashka release, which is also the floor,

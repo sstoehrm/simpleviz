@@ -378,11 +378,11 @@
         (is (str/includes? (:err res) "the output must end in .png, .svg or .pdf"))))))
 
 (deftest export-failures-of-any-kind-are-one-line-messages
-  ;; a "browser" that announces DevTools on a port nobody listens on
+  ;; a "browser" that dies before it answers
   (with-tmp
     (fn [tmp]
       (let [fake (str (fs/path tmp "fake-browser"))]
-        (spit fake "#!/bin/sh\necho 'DevTools listening on ws://127.0.0.1:9/devtools/browser/x' >&2\nsleep 30\n")
+        (spit fake "#!/bin/sh\necho 'no display' >&2\nexit 1\n")
         (fs/set-posix-file-permissions fake "rwx------")
         (spit (str (fs/path tmp "g.edn")) "{:nodes {:a {}}}")
         (let [res (run-cli ["export" "g.edn" "g.png"] :dir tmp :env {"SIMPLEVIZ_BROWSER" fake})]

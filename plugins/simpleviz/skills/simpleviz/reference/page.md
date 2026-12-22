@@ -52,8 +52,8 @@ Toolbar (bottom center):
   node" (`n n s`), "new connected node, same box" (`n n c`), "new incoming
   node" (`n n i`), "wrap in box" (`n b`), "turn into box" (`c b`: same id,
   empty; attributes, edges and box membership stay).
-- Boxes: the node tools (but `c b`) plus "add node"/"add box" (pick a
-  member), "new node inside" (`n n n`), "new box inside" (`n n b`), "turn
+- Boxes: the node tools (but `c b` and "add to box") plus "add node"/
+  "add box" (pick a member), "new node inside" (`n n n`), "new box inside" (`n n b`), "turn
   into node" (`c n`: same id; its members move beside it, into its own
   box or the top level, each joined to it by a new undirected edge).
 - Any element with a string `:ref`: "follow ref" (`f r`), in an EDN-served

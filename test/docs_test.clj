@@ -3,6 +3,7 @@
   self-contained: normalize accepts them with zero warnings. Guards
   against docs drifting from behavior (issue #29)."
   (:require [cheshire.core :as json]
+            [clj-yaml.core :as yaml]
             [cli]
             [clojure.edn :as edn]
             [clojure.java.io :as io]
@@ -116,3 +117,10 @@
         there (set (map (fn [f] (str "reference/" (.getName ^java.io.File f)))
                         (.listFiles (io/file dir "reference"))))]
     (is (= there linked))))
+
+(deftest skill-frontmatter-is-valid-yaml
+  ;; a ": " in an unquoted description makes strict readers drop the skill
+  (let [[_ front] (str/split (slurp "plugins/simpleviz/skills/simpleviz/SKILL.md") #"(?m)^---\n" 3)
+        {:keys [name description]} (yaml/parse-string front)]
+    (is (= "simpleviz" name))
+    (is (str/starts-with? (str description) "Writes and checks simpleviz files"))))

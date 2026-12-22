@@ -1,6 +1,6 @@
 ---
 name: simpleviz
-description: Writes and checks simpleviz files — EDN graphs of nodes, edges and nested boxes, and markdown docs around them: slide decks, quiz and poll questions on slides, tables that calculate (formulas, also over CSV, JSON or EDN data), and bar, line and scatter charts of a table or data file — and serves, compares, exports and presents them with the simpleviz CLI. Use when creating or editing simpleviz graph EDN files or md docs, decks, quizzes, calculated tables or charts; visualizing an architecture or system diagram with simpleviz; making a talk, quiz or poll for a team, or a doc table or chart that sums, summarises or plots data, where simpleviz is in use; showing a proposed change as a before/after; or serving, forking and comparing graphs (bb serve, the simpleviz launcher, nodes/edges/boxes .edn files, exported PNGs/SVGs with embedded EDN).
+description: "Writes and checks simpleviz files — EDN graphs of nodes, edges and nested boxes, and markdown docs around them: slide decks, quiz and poll questions on slides, tables that calculate (formulas, also over CSV, JSON or EDN data), and bar, line and scatter charts of a table or data file — and serves, compares, exports and presents them with the simpleviz CLI. Use when creating or editing simpleviz graph EDN files or md docs, decks, quizzes, calculated tables or charts; visualizing an architecture or system diagram with simpleviz; making a talk, quiz or poll for a team, or a doc table or chart that sums, summarises or plots data, where simpleviz is in use; showing a proposed change as a before/after; or serving, forking and comparing graphs (bb serve, the simpleviz launcher, nodes/edges/boxes .edn files, exported PNGs/SVGs with embedded EDN)."
 ---
 
 # simpleviz
@@ -352,7 +352,7 @@ the file behind an extra `}`) is a parse error too.
     simpleviz --version
 
 As an agent, always pass `--no-open` and run the server in the background:
-it prints `simpleviz: http://localhost:<port>/<token>` (that is `$URL`;
+its last line is `simpleviz: http://localhost:<port>/<token>` (that is `$URL`;
 the token is new on each start and keeps other users of the machine out,
 so the URL is as private as the files) and runs until its process is
 stopped. Leave it running while the user needs the
@@ -374,7 +374,8 @@ its fork (`<name>-<suffix>.<ext>`).
 
 1. `simpleviz fork graph.edn next` writes `graph-next.edn` beside it and a
    fork of every file it refs, each a copy to edit; the originals stay
-   untouched.
+   untouched. A later edit to an original shows as a difference too: make
+   it in the fork as well.
 2. Edit the forks with the writing checklist; `simpleviz check` each fork
    file, and lock a fork by its real name (`graph-next.edn`).
 3. `simpleviz graph.edn next --no-open` shows one merged view: added

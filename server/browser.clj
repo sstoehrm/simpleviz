@@ -59,6 +59,10 @@
 
 (def page-timeout-ms 15000)
 
+(def close-timeout-ms
+  "How long the browser may take to exit when asked, before it is killed."
+  2000)
+
 (defn- profile-dir!
   "A fresh profile folder the browser at `path` can use."
   [path]
@@ -152,11 +156,17 @@
             :else (:result m)))))
 
 (defn- stop!
-  "Kill the browser (if it started), wait for it, then delete its profile
+  "Stop the browser (if it started), wait for it, then delete its profile
   — Chrome may still be flushing it as it exits, so a failed delete is
-  retried."
-  [proc profile]
+  retried. One that answered, so has a `conn`, is asked to close first:
+  on SIGTERM Chrome 158 can take 5 s to exit, asked a tenth of one."
+  [proc conn profile]
   (when proc
+    (when conn
+      (try ((:send! conn) {:id (swap! (:ids conn) inc) :method "Browser.close"})
+           (deref proc close-timeout-ms nil)
+           ;; its pipe is closed: it is exiting already
+           (catch java.io.IOException _ nil)))
     (p/destroy-tree proc)
     (deref proc 10000 nil))
   (loop [n 0]
@@ -180,7 +190,8 @@
   [path f]
   (let [profile (profile-dir! path)
         proc (volatile! nil)
-        cleanup (Thread. ^Runnable (fn [] (stop! @proc profile)))
+        answered (volatile! nil)
+        cleanup (Thread. ^Runnable (fn [] (stop! @proc @answered profile)))
         tail (atom [])
         nm (str (fs/file-name path))]
     (.addShutdownHook (Runtime/getRuntime) cleanup)
@@ -202,9 +213,9 @@
             why (fn [] (deref @proc 200 nil) (Thread/sleep 100) (str/join " | " @tail))]
         (cond (nil? started) (throw (ex-info (str nm " did not start within " (quot launch-timeout-ms 1000) " s: " (why)) {}))
               (= :exited started) (throw (ex-info (str "could not start " nm ": " (why)) {}))
-              :else (f conn profile)))
+              :else (do (vreset! answered conn) (f conn profile))))
       (finally
-        (stop! @proc profile)
+        (stop! @proc @answered profile)
         ;; throws once shutdown is under way — then the hook runs anyway
         (try (.removeShutdownHook (Runtime/getRuntime) cleanup)
              (catch IllegalStateException _ nil))))))

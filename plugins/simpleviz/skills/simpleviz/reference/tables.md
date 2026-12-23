@@ -103,6 +103,9 @@ table as a chart; the page hides the table behind a Table button. A
   group or sum — sum in a table and chart that. A line or scatter whose
   x values are all numbers gets a numeric axis, else evenly spaced
   categories.
+- A PDF has no Table button: it shows the chart only. For the numbers
+  too, keep the table alone on the slide and put the chart, in its own
+  md file, beside it: `> [the chart](cost-chart.md)`.
 - `simpleviz check` warns about a chart block not right below a table,
   a map that doesn't read or names a column or row that isn't there,
   and data that can't be read. It runs no formulas.

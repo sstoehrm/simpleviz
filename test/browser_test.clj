@@ -64,6 +64,25 @@
           (is (fs/directory? profile))))
       (is (not (fs/exists? @seen)) "profile folder deleted"))))
 
+(deftest a-browser-is-asked-to-close-before-it-is-killed
+  ;; Chrome 158 on GitHub's runners takes 5 s to exit on SIGTERM
+  (with-real-browser
+    (let [kill p/destroy-tree
+          running (atom [])]
+      (with-redefs [p/destroy-tree (fn [proc] (swap! running conj (p/alive? proc)) (kill proc))]
+        (browser/with-browser path (fn [_ _] nil)))
+      (is (= [false] @running) "it had exited by the time it would be killed"))))
+
+(deftest a-browser-that-will-not-close-is-killed
+  (let [profile (str (fs/create-temp-dir {:prefix "profile"}))
+        proc (p/process ["sleep" "30"])
+        sent (atom [])]
+    (with-redefs [browser/close-timeout-ms 200]
+      (#'browser/stop! proc {:send! #(swap! sent conj (:method %)) :ids (atom 0)} profile))
+    (is (= ["Browser.close"] @sent))
+    (is (not (p/alive? proc)))
+    (is (not (fs/exists? profile)))))
+
 (deftest the-browser-opens-no-debugging-port
   ;; another user of the machine could drive a browser through one
   (with-real-browser

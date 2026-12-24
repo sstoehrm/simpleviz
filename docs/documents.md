@@ -25,6 +25,9 @@ follow, so the same file reads right on GitHub:
 - `![x](clip.mp4)` plays a video (`.mp4`, `.webm`) in the text, a link to
   one plays it over the page.
 - `?compare=next` shows the graph compared with its fork.
+- `#` and an id opens the graph with that element selected:
+  `[the API](pay/flow.edn#api)` a node or box, `[the call](pay/flow.edn#web,api)`
+  the edge between two.
 - In the plain text, a » beside the line follows its link.
 - A link to a graph that isn't there yet offers to create it, empty or
   as a copy of another graph.

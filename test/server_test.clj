@@ -1823,6 +1823,23 @@
         (is (= {"error" nil "warnings" ["line 1: ??? q takes 2 to 4 choices, - [ ] lines; it has 1"]}
                (errors-of "file=talk.md")))))))
 
+(deftest api-errors-reports-a-link-to-an-element-not-there
+  (with-temp-dir*
+    (fn [dir]
+      (write! dir "sub/g.edn" "{:nodes {:web {} :api {}} :boxes {:core {:components #{:api}}} :edges {[:web :api] {:direction :<-}}}")
+      (write! dir "sub/g-next.edn" "{:nodes {:web {} :cache {}}}")
+      (write! dir "broken.edn" "{:nodes")
+      (write! dir "plain.svg" "<svg xmlns='http://www.w3.org/2000/svg'/>")
+      (serve! (write! dir "notes.md" (str "[a](sub/g.edn#api) [b](sub/g.edn#core) [c](sub/g.edn#web,api) [d](sub/g.edn#api,web)\n"
+                                          "[no](sub/g.edn#nope)\n[edge](sub/g.edn#web,core)\n"
+                                          ;; either side of a comparison has it
+                                          "[f](sub/g.edn?compare=next#cache) [g](sub/g.edn?compare=next#api)\n"
+                                          ;; their own check says what is wrong with them, or no graph at all
+                                          "[h](broken.edn#x) [i](plain.svg#x) [j](notes.md#x)\n")))
+      (is (= {"error" nil "warnings" ["line 2: sub/g.edn has no node, box or edge nope"
+                                      "line 3: sub/g.edn has no node, box or edge web,core"]}
+             (errors-of))))))
+
 (deftest graph-routes-stay-graph-only-for-md
   (with-temp-dir*
     (fn [dir]

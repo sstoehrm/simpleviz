@@ -464,10 +464,21 @@ understand too:
   check` warns about it. On GitHub the link still opens `api.edn`. In a
   session started with a suffix every graph is compared already; a
   link's `?compare=` picks another fork.
+- `#<id>` on a link to a graph selects that node or box and centers it,
+  opening the boxes around it; `#<id>,<id>` does so for the edge between
+  the two, in either order. With `?compare=` it comes last:
+
+      [The API](api.edn#api) answers [the web app's call](api.edn#web,api).
+
+  An id is written as in the file, without its colon, a space as `%20`; a
+  node goes before a box of the same id. When the graph shows already,
+  only the selection moves. The link before a slide (`>`, `>>`) ignores
+  it. An id the graph doesn't have shows a message, and `simpleviz check`
+  warns about it.
 - Followable: inline links, images, reference links and their
   definitions, to `.edn`, `.png`, `.svg` and `.md` files. Relative to
-  the md file, never above the served folder; `#section` and `?query`
-  are ignored, except `?compare=`. Links in code blocks and code spans, web links and other
+  the md file, never above the served folder; `#section` on an md
+  file and `?query` are ignored, except `?compare=`. Links in code blocks and code spans, web links and other
   file types get no », and links to other file types don't follow.
 - Unsaved text is saved before the page changes — with a link, a crumb,
   or the browser's back and forward; if the save fails, the page stays.
@@ -894,7 +905,7 @@ URL the server printed, or one `simpleviz servers` lists):
 clean file. In compare mode `file` names the original, not the fork; the
 report covers both sides, and each warning starts with its file's name.
 
-For an md file, each warning names the line and the link: `line 3: pay.edn not found`, `line 7: ../x.edn leaves the served folder`. A link with `?compare=` is also checked for its fork: `line 4: api.edn: no api-next.edn — create it with: simpleviz fork api.edn next`, an invalid suffix, an md file, or a fork named instead of its original. A question slide without a name, or without 2 to 4 choices, is reported at its `??` line: `line 12: ?? storage takes 2 to 4 choices, - [ ] lines; it has 1`. A broken [chart](#charts) is reported at its fence: `line 20: chart: no column :c — the chart has 2`.
+For an md file, each warning names the line and the link: `line 3: pay.edn not found`, `line 7: ../x.edn leaves the served folder`. A link to an element is checked for it: `line 5: api.edn has no node, box or edge cache`. A link with `?compare=` is also checked for its fork: `line 4: api.edn: no api-next.edn — create it with: simpleviz fork api.edn next`, an invalid suffix, an md file, or a fork named instead of its original. A question slide without a name, or without 2 to 4 choices, is reported at its `??` line: `line 12: ?? storage takes 2 to 4 choices, - [ ] lines; it has 1`. A broken [chart](#charts) is reported at its fence: `line 20: chart: no column :c — the chart has 2`.
 
 `/api/errors` takes `compare=<suffix>` as well, for the comparison a link opens: `/api/errors?file=api.edn&compare=next`.
 

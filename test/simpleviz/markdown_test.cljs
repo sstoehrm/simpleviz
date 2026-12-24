@@ -373,6 +373,12 @@
       (assert/equal (tidy-caret t t2 0) 0)
       (assert/equal (tidy-caret t t2 (count t)) (inc (.indexOf t2 "z"))))))
 
+(test "a graph link's #element reaches link-fn as :element"
+  (fn []
+    (let [seen (atom [])]
+      (render "[a](api.edn#web) [b](n.md#web) [c](https://x.org/a.edn#web)" (fn [l kids] (swap! seen conj l) (into [:a] kids)))
+      (assert/deepEqual (mapv (fn [l] (or (:element l) nil)) @seen) ["web" nil nil]))))
+
 (test "a link's ?compare= reaches link-fn as :compare"
   (fn []
     (let [seen (atom [])

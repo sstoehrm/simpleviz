@@ -25,6 +25,10 @@
   (test (str "dest-step: " (pr-str raw))
     (fn [] (assert/equal (or (mdlinks/dest-step raw) nil) want))))
 
+(doseq [[el want] cases/ELEMENT_ENDS]
+  (test (str "element-ends: " (pr-str el))
+    (fn [] (assert/deepEqual (mdlinks/element-ends el) want))))
+
 (def FENCE_LINES
   "Lines to open or close a fence with, as the page reads them."
   ["```" "````" "~~~" "~~~~~" "``" "~~" "   ```" "    ```" "\t```" " \t```" "```js" "``` a`b"

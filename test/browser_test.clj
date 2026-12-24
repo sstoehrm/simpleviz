@@ -1327,3 +1327,34 @@
                  "  bars: s.offsetWidth - s.clientWidth, over: s.scrollHeight - s.clientHeight,"
                  "  chart: !!c && c.getBoundingClientRect().height > 200}; })()")
             :size browser/slide-size)))))
+
+(deftest a-link-to-an-element-selects-it-in-the-graph-it-opens
+  ;; graph.edn#api, then #api,db in the graph already beside the page —
+  ;; both in boxes that start folded, as in any big graph — then one
+  ;; that isn't there; a docked doc's link carries it in the URL
+  (with-real-browser
+    (let [many (apply str (for [i (range 510)] (str " :n" i " {}")))
+          g (str "{:nodes {:api {:owner \"team-a\"} :db {:owner \"team-b\"}" many "}"
+                 " :boxes {:outer {:components #{:inner}} :inner {:components #{:api}} :store {:components #{:db}}}"
+                 " :edges {[:api :db] {:proto \"jdbc\"}}}")]
+      (is (= {:node true :edge true :view true :missing "no node, box or edge gone in g.edn"}
+             (eval-on-served-page
+              path "notes.md" "[one](g.edn#api) [two](g.edn#db,api) [three](g.edn#gone)\n"
+              (str "new Promise(ok => { let step = 0; const r = {}; const t = setInterval(() => {"
+                   " const links = document.querySelectorAll('#md-view a.md-link');"
+                   " const d = document.getElementById('details'), text = d ? d.textContent : '';"
+                   " if (step === 0) { if (links.length < 3) return; links[0].click(); step = 1; return; }"
+                   " if (step === 1) { if (!text.includes('team-a')) return; r.node = true; links[1].click(); step = 2; return; }"
+                   " if (step === 2) { if (!text.includes('jdbc')) return; r.edge = true;"
+                   "  r.view = location.search.includes('side=g.edn'); links[2].click(); step = 3; return; }"
+                   " const b = document.querySelector('#banner .banner-text'); if (!b) return;"
+                   " clearInterval(t); r.missing = b.textContent; ok(r); }, 50); })")
+              :extra {"g.edn" g})))
+      (is (= {:edge true}
+             (eval-on-served-page
+              path "g.edn" g
+              (str "new Promise(ok => { const t = setInterval(() => {"
+                   " const d = document.getElementById('details');"
+                   " if (!d || !d.textContent.includes('jdbc')) return;"
+                   " clearInterval(t); ok({edge: true}); }, 50); })")
+              :at "?focus=%23api%2Cdb"))))))

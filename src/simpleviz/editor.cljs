@@ -314,6 +314,35 @@
       (let [up (get parent-of (str "b:" box))]
         (if (some? up) (recur up) box)))))
 
+(defn find-element
+  "The scene id of what `el` names in graph payload g: a node, else a box,
+  of that id, else the edge between two ends (\"web,api\", in either
+  order); nil when there is none."
+  [g el]
+  (let [box? (fn [nm] (some (fn [b] (= nm (:name b))) (:boxes g)))
+        joins? (fn [e [a b]] (or (and (= a (:source e)) (= b (:target e)))
+                                 (and (= b (:source e)) (= a (:target e)))))]
+    (cond
+      (js/Object.hasOwn (or (:nodes g) {}) el) (str "n:" el)
+      (box? el) (str "b:" el)
+      :else (let [ends (mdlinks/element-ends el)
+                  e (some (fn [e] (when (some (fn [p] (joins? e p)) ends) e)) (:edges g))]
+              (when (some? e) (:id e))))))
+
+(defn boxes-around
+  "The set of boxes that must be open for scene id `id` of graph payload g
+  to be drawn: those around the node or box, or around an edge's two
+  ends."
+  [g id]
+  (let [e (some (fn [e] (when (= id (:id e)) e)) (:edges g))
+        up (fn [id] (loop [box (get (:parent-of g) id) acc []]
+                      (if (some? box)
+                        (recur (get (:parent-of g) (str "b:" box)) (conj acc box))
+                        acc)))]
+    (set (if (some? e)
+           (concat (up (:source-id e)) (up (:target-id e)))
+           (up id)))))
+
 (defn parent-box
   "The box directly containing element `id` — the node of that name,
   else the box — nil at top level. `parent-of` maps scene ids to box
@@ -346,8 +375,8 @@
 (defn parse-nav
   "The page's navigation state from its query string: {:file
   root-relative path or nil (the root file) :trail [entries visited
-  before it, trail-at]}, plus :focus (a scene id, \"n:api\") when the
-  URL names an element to select, :side (root-relative) when an md page
+  before it, trail-at]}, plus :focus (a scene id, \"n:api\", or
+  as a link names it, \"#api\") when the URL names an element to select, :side (root-relative) when an md page
   shows a graph beside it, :slide (1-based) while it is presented, and
   :compare (a fork suffix) when the graph shown — the file, or the side
   graph — is compared. Each trail entry is URL-encoded on its own
@@ -561,6 +590,7 @@
   [md-path l]
   (str (:label l) " → " (:dest l)
        (when (some? (:compare l)) (str "?compare=" (:compare l)))
+       (when (some? (:element l)) (str "#" (:element l)))
        (when (some? (:error (link-target md-path (:dest l)))) " — leaves the served folder")))
 
 (defn downstream-graph?

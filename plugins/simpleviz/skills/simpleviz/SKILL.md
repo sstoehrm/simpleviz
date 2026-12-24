@@ -234,8 +234,12 @@ its language is highlighted: `clojure`/`edn`, `bash`/`sh`, `python`,
   `simpleviz sub/api.edn next` would. Refs followed inside stay compared;
   the file's other links stay plain. Use it to show a proposed change in a
   doc or talk.
+- `[the API](api.edn#api)` opens the graph with that node or box selected,
+  `[the call](api.edn#web,api)` with the edge between the two; ids without
+  the colon, after any `?compare=`. Point at what the text talks about. A
+  slide's `>` link ignores it.
 - `simpleviz check notes.md` lists broken links and images: `line N:
-  <dest> not found` or `leaves the served folder`, and for `?compare=` a
+  <dest> not found`, `has no node, box or edge <id>` or `leaves the served folder`, and for `?compare=` a
   missing fork or invalid suffix. It lists malformed questions (see
   Quizzes) and broken charts (see Charts) too.
 

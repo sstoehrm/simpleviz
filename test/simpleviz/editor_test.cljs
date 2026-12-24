@@ -14,7 +14,7 @@
                                       md-target from-disk to-disk md-dirty? adopt-doc gone-doc poll-outcome save-result
                                       parent-box split-parent doc-kind link-target line-markers link-title
                                       with-side with-slide mark-open? with-compare follow-compare
-                                      downstream-graph? match-choices
+                                      downstream-graph? match-choices find-element boxes-around
                                       selection-targets paste-op delete-selection-op]]
             [paths :refer [resolve-ref]]))
 
@@ -381,6 +381,32 @@
       (assert/ok (nil? (top-box-of parent-of "n:free")) "a node in no box")
       (assert/ok (nil? (top-box-of parent-of "b:outer")) "a top-level box has no ancestor")
       (assert/ok (nil? (top-box-of nil "n:api")) "no parent-of at all"))))
+
+(def ^:private LINKED
+  {:nodes {"web" {} "api" {} "a,b" {} "both" {}}
+   :boxes [{:name "core"} {:name "both"}]
+   :edges [{:id "e0" :source "web" :target "api" :source-id "n:web" :target-id "n:api"}
+           {:id "e1" :source "core" :target "web" :source-id "b:core" :target-id "n:web"}]
+   :parent-of {"n:api" "inner" "b:inner" "core" "n:web" "edge"}})
+
+(test "find-element: the scene id a link's #element names"
+  (fn []
+    (assert/equal (find-element LINKED "api") "n:api")
+    (assert/equal (find-element LINKED "core") "b:core")
+    (assert/equal (find-element LINKED "both") "n:both" "a node before a box, as an edge's ends have it")
+    (assert/equal (find-element LINKED "web,api") "e0")
+    (assert/equal (find-element LINKED "api,web") "e0" "whatever the order")
+    (assert/equal (find-element LINKED "core,web") "e1" "an end may be a box")
+    (assert/equal (find-element LINKED "a,b") "n:a,b" "an id with a comma")
+    (assert/ok (nil? (find-element LINKED "nope")))
+    (assert/ok (nil? (find-element LINKED "toString")) "no id of the file")
+    (assert/ok (nil? (find-element LINKED "api,core")) "no such edge")))
+
+(test "boxes-around: every box an element's scene item needs open"
+  (fn []
+    (assert/deepEqual (vec (sort (boxes-around LINKED "n:api"))) ["core" "inner"])
+    (assert/deepEqual (vec (boxes-around LINKED "b:core")) [])
+    (assert/deepEqual (vec (sort (boxes-around LINKED "e0"))) ["core" "edge" "inner"] "both ends' boxes")))
 
 (test "a dismissed banner stays hidden until its text changes (#111)"
   (fn []
@@ -875,7 +901,9 @@
       (assert/equal (mark-open? "n.md" m "pay.edn" "next") true)
       (assert/equal (mark-open? "n.md" m "pay.edn" nil) false)
       (assert/equal (mark-open? "n.md" {:links [{:label "a" :dest "pay.edn"}]} "pay.edn" nil) true)
-      (assert/equal (link-title "n.md" (first (:links m))) "a → pay.edn?compare=next"))))
+      (assert/equal (link-title "n.md" (first (:links m))) "a → pay.edn?compare=next")
+      (assert/equal (link-title "n.md" {:label "a" :dest "pay.edn" :compare "next" :element "web,api"})
+                    "a → pay.edn?compare=next#web,api"))))
 
 (test "select mode: s s / s a / s r enter it, y y x x d d act on it, p p pastes outside it"
   (fn []

@@ -143,6 +143,26 @@
   (let [v (dest-param raw "step")]
     (when (and (some? v) (not= v "")) v)))
 
+(defn dest-element
+  "The element of a graph raw destination `raw` names after its first #
+  (\"api\", or \"web,api\" for an edge), %XX decoded; nil when there is
+  none or it is empty."
+  [raw]
+  (let [d (unescape raw)
+        h (.indexOf d "#")
+        v (when (>= h 0) (percent-decode (subs d (inc h))))]
+    (when (and (some? v) (not= v "")) v)))
+
+(defn element-ends
+  "The pairs of ends [a b] by which element name `el` may mean an edge:
+  split at each comma, as an id may hold one itself."
+  [el]
+  (loop [from 0 acc []]
+    (let [i (.indexOf el "," from)]
+      (cond (neg? i) acc
+            (or (zero? i) (= i (dec (count el)))) (recur (inc i) acc)
+            :else (recur (inc i) (conj acc [(subs el 0 i) (subs el (inc i))]))))))
+
 (defn- with-params
   "Link map l with :compare and :step from raw destination `raw`, when it
   has them."
@@ -152,6 +172,22 @@
     (cond-> l
       (some? c) (assoc :compare c)
       (some? s) (assoc :step s))))
+
+(defn graph-dest?
+  "Does clean destination d name a graph file, or a picture that may
+  carry one?"
+  [d]
+  (let [low (str/lower-case d)]
+    (boolean (some (fn [ext] (str/ends-with? low ext)) [".edn" ".png" ".svg"]))))
+
+(defn- link-map
+  "Link map l with its :dest from raw destination `raw`, and the
+  :compare, :step and — of a graph — :element that asks for."
+  [l raw]
+  (let [dest (clean-dest raw)
+        el (when (graph-dest? dest) (dest-element raw))]
+    (cond-> (with-params (assoc l :dest dest) raw)
+      (some? el) (assoc :element el))))
 
 (defn- normalize-label
   "A reference label as definitions match it: trimmed, whitespace runs
@@ -354,8 +390,8 @@
                 (if (contains? defs k)
                   (recur (inc li) nil (conj code li) defs order)
                   (recur (inc li) nil (conj code li)
-                         (assoc defs k (with-params {:dest (clean-dest raw) :line (inc li)} raw))
-                         (conj order (with-params {:line (inc li) :label label :dest (clean-dest raw) :kind "def"} raw)))))
+                         (assoc defs k (link-map {:line (inc li)} raw))
+                         (conj order (link-map {:line (inc li) :label label :kind "def"} raw)))))
               (recur (inc li) nil code defs order))))))))
 
 (defn- blank-lines
@@ -378,14 +414,15 @@
   [line label d]
   (cond-> {:line line :label label :dest (:dest d) :kind "ref"}
     (contains? d :compare) (assoc :compare (:compare d))
-    (contains? d :step) (assoc :step (:step d))))
+    (contains? d :step) (assoc :step (:step d))
+    (contains? d :element) (assoc :element (:element d))))
 
 (defn links
   "The links in markdown `text`, in text order: [{:line :label :dest
   :kind}], :kind one of \"inline\", \"image\", \"ref\", \"def\", plus
-  :compare and :step when the destination asks for them (dest-compare,
-  dest-step; a reference use takes its definition's). A link with an empty destination is left
-  out."
+  :compare, :step and, of a graph, :element when the destination asks
+  for them (dest-compare, dest-step, dest-element; a reference use takes
+  its definition's). A link with an empty destination is left out."
   [text]
   (let [t (normalize-breaks (str text))
         starts (line-starts t)
@@ -424,9 +461,8 @@
                             (cond
                               (= nxt "(")
                               (if-let [[raw end] (inline-tail s (inc e))]
-                                (recur end bound (conj acc (with-params {:line line :label label :dest (clean-dest raw)
-                                                                    :kind (if img "image" "inline")}
-                                                                   raw)))
+                                (recur end bound (conj acc (link-map {:line line :label label :kind (if img "image" "inline")}
+                                                                raw)))
                                 (recur (inc open) bound acc))
                               (= nxt "[")
                               (let [e2 (get pairs (inc e))

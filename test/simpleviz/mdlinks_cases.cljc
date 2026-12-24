@@ -17,7 +17,7 @@
    ["first def wins, label whitespace" "[A  b]\n[a b]: one.md\n[A B]: two.md" [{:line 1 :label "A  b" :dest "one.md" :kind "ref"} {:line 2 :label "a b" :dest "one.md" :kind "def"}]]
    ["undefined ref" "[x][nope] [y]" []]
    ["footnotes are no links" "See[^src].\n\n[^src]: diagrams/api.edn" []]
-   ["fragment query" "[a](a.md#sec) [b](b.edn?x=1#y)" [{:line 1 :label "a" :dest "a.md" :kind "inline"} {:line 1 :label "b" :dest "b.edn" :kind "inline"}]]
+   ["fragment query" "[a](a.md#sec) [b](b.edn?x=1#y)" [{:line 1 :label "a" :dest "a.md" :kind "inline"} {:line 1 :label "b" :dest "b.edn" :kind "inline" :element "y"}]]
    ["percent" "[a](my%20file.md) [b](%C3%BCber.md) [c](bad%ZZ.md) [d](%FF.md)"
     [{:line 1 :label "a" :dest "my file.md" :kind "inline"} {:line 1 :label "b" :dest "über.md" :kind "inline"} {:line 1 :label "c" :dest "bad%ZZ.md" :kind "inline"} {:line 1 :label "d" :dest "%FF.md" :kind "inline"}]]
    ["backslash" "[a](x\\_y.md)" [{:line 1 :label "a" :dest "x_y.md" :kind "inline"}]]
@@ -48,11 +48,23 @@
    ;; ?compare=<suffix> names the fork to compare with, kept apart from :dest
    ["compare" "[a](api.edn?compare=next) ![b](d.svg?x=1&compare=v2#f) [c](c.edn?compare=)"
     [{:line 1 :label "a" :dest "api.edn" :kind "inline" :compare "next"}
-     {:line 1 :label "b" :dest "d.svg" :kind "image" :compare "v2"}
+     {:line 1 :label "b" :dest "d.svg" :kind "image" :compare "v2" :element "f"}
      {:line 1 :label "c" :dest "c.edn" :kind "inline" :compare ""}]]
    ["compare on a definition and its uses" "[x][d] [y](y.edn#compare=no)\n\n[d]: <a b.edn?compare=next> \"t\""
-    [{:line 1 :label "x" :dest "a b.edn" :kind "ref" :compare "next"} {:line 1 :label "y" :dest "y.edn" :kind "inline"}
-     {:line 3 :label "d" :dest "a b.edn" :kind "def" :compare "next"}]]])
+    [{:line 1 :label "x" :dest "a b.edn" :kind "ref" :compare "next"} {:line 1 :label "y" :dest "y.edn" :kind "inline" :element "compare=no"}
+     {:line 3 :label "d" :dest "a b.edn" :kind "def" :compare "next"}]]
+   ;; #<element> names a node, box or edge of a graph, no part of an md file
+   ["element" "[a](g.edn#api) [b](g.edn?compare=next#web,api) [c][d] [e](g.edn#) [f](n.md#api)\n\n[d]: x.svg#a%20b"
+    [{:line 1 :label "a" :dest "g.edn" :kind "inline" :element "api"}
+     {:line 1 :label "b" :dest "g.edn" :kind "inline" :compare "next" :element "web,api"}
+     {:line 1 :label "c" :dest "x.svg" :kind "ref" :element "a b"}
+     {:line 1 :label "e" :dest "g.edn" :kind "inline"}
+     {:line 1 :label "f" :dest "n.md" :kind "inline"}
+     {:line 3 :label "d" :dest "x.svg" :kind "def" :element "a b"}]]])
+
+(def ELEMENT_ENDS
+  "[element expected]: the pairs of ends it may name an edge by"
+  [["api" []] ["web,api" [["web" "api"]]] ["a,b,c" [["a" "b,c"] ["a,b" "c"]]] [",a" []] ["a," []]])
 
 (def DEST_COMPARE
   "[raw-destination expected-compare]"

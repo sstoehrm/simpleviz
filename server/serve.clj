@@ -1291,13 +1291,34 @@
          (throw (ex-info (str rel " is over 50 MiB") {})))
        [(ext-of (.getName f)) (slurp f)]))))
 
+(defn- element?
+  "Has normalized graph g a node or box `el`, or an edge between the two
+  ends `el` names (\"web,api\", in either order)?"
+  [g el]
+  (or (contains? (:nodes g) el)
+      (some #(= el (:name %)) (:boxes g))
+      (let [ends (set (map set (mdlinks/element-ends el)))]
+        (some #(contains? ends (hash-set (:source %) (:target %))) (:edges g)))))
+
+(defn- element-problem
+  "That the graph link destination `dest` leads to (`target`, a file) has
+  no element `el`, or nil — also when it can't be read as a graph: its own
+  check says so. Compared under `suffix`, either side may have it."
+  [root dest target suffix el]
+  (let [graphs (keep (fn [read] (try (read) (catch Exception _ nil)))
+                     [#(read-rel-graph root target)
+                      #(when suffix (read-rel-graph root target suffix))])]
+    (when (and (seq graphs) (not-any? #(element? % el) graphs))
+      (str dest " has no node, box or edge " el))))
+
 (defn- link-warnings
   "The broken links of md file `rel` (root-relative, under folder `root`)
   holding `text`: one [N \"<dest> not found\"], [N \"<dest> leaves the
   served folder\"] (or another problem the path check names it by) or
   [N \"<dest>: <message>\"], N its line, per followable link whose
-  target is no file below `root`, or whose ?compare= cannot compare it
-  (compare-problem); one link's failure never fails the rest. A
+  target is no file below `root`, whose ?compare= cannot compare it
+  (compare-problem), or whose #element its graph lacks
+  (element-problem); one link's failure never fails the rest. A
   reference use is checked once, at its definition."
   [root rel text]
   (let [dir (some-> (.getParent (io/file rel)) (str/replace "\\" "/"))]
@@ -1307,8 +1328,12 @@
                 (some->> (try (cond
                                 (not (.isFile (resolve-path root target false link-extensions)))
                                 (str dest " not found")
-                                (contains? l :compare)
-                                (compare-problem root dest target (:compare l)))
+                                :else
+                                (or (when (contains? l :compare)
+                                      (compare-problem root dest target (:compare l)))
+                                    (when (contains? l :element)
+                                      (element-problem root dest (paths/resolve-ref rel dest)
+                                                       (or (:compare l) (:suffix @files)) (:element l)))))
                               (catch Exception e
                                 ;; resolve-path names the path it checked: say dest instead
                                 (let [msg (str (ex-message e))]

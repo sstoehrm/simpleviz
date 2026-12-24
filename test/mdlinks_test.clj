@@ -26,6 +26,10 @@
   (doseq [[raw want] cases/DEST_STEP]
     (testing raw (is (= want (mdlinks/dest-step raw))))))
 
+(deftest element-ends-cases
+  (doseq [[el want] cases/ELEMENT_ENDS]
+    (testing el (is (= want (mdlinks/element-ends el))))))
+
 (deftest quote-target-cases
   (doseq [[rest want] cases/QUOTE_TARGET]
     (testing rest (is (= want (mdlinks/quote-target rest))))))

@@ -69,9 +69,13 @@
   (let [raw (aget x 1)
         label (aget x 2)
         kids (aget x 4)
-        c (when-not (.test scheme-re raw) (mdlinks/dest-compare raw))]
-    ((:link-fn ctx) (cond-> {:dest (link-dest raw) :label label :kind (aget x 3)}
-                      (some? c) (assoc :compare c))
+        path? (not (.test scheme-re raw))
+        dest (link-dest raw)
+        c (when path? (mdlinks/dest-compare raw))
+        el (when (and path? (mdlinks/graph-dest? dest)) (mdlinks/dest-element raw))]
+    ((:link-fn ctx) (cond-> {:dest dest :label label :kind (aget x 3)}
+                      (some? c) (assoc :compare c)
+                      (some? el) (assoc :element el))
      (if (nil? kids) [(if (= label "") raw label)] (into-nodes [] kids 0 ctx)))))
 
 (defn- fence-node [lang code ctx]
@@ -266,7 +270,8 @@
   "Hiccup blocks for markdown text. (link-fn link children) renders each
   link, link {:dest :label :kind}: :dest as mdlinks cleans a path (or a
   URL kept whole), :kind \"inline\", \"image\" or \"ref\", plus :compare
-  when a path asks for one (?compare=<suffix>, mdlinks/dest-compare).
+  when a path asks for one (?compare=<suffix>, mdlinks/dest-compare)
+  and :element when a graph's does (#<element>, mdlinks/dest-element).
   A table's =( cells show what `calc` — the server's reply to
   calc-tables, per table {:results grid}, or {:failed msg} — holds for
   them."
@@ -305,7 +310,7 @@
   "What text renders to, as a string to compare."
   [text]
   (js/JSON.stringify
-   (first (rendered text {:link-fn (fn [l kids] (into [:a {:href (:dest l) :compare (:compare l)}] kids))}))))
+   (first (rendered text {:link-fn (fn [l kids] (into [:a {:href (:dest l) :compare (:compare l) :element (:element l)}] kids))}))))
 
 (defn- fenced-lines
   "Per line: may it be a fenced code block's, fences included — the

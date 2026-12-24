@@ -1307,7 +1307,7 @@
       "vi (top of a doc's text) turns on vi keys for the text of every doc, until you turn them off: Esc for normal mode, i a I A o O for insert; h j k l w b e W B E 0 ^ $ gg G f t F T ; , { } / ? n N move, with a count too; d c y take a motion or a text object (iw aw i\" a\" i( a( i[ i{ …), dd cc yy D C Y; x X s S r J ~ p P edit, v and V select, u and Ctrl+R undo and redo, . repeats. :w saves, :q closes the doc panel — on an md page it shows the text read — :wq does both, :12 goes to line 12. A bare Esc in normal mode still docks the panel; :q! drops unsaved edits first.")
      (help-section
       "md pages"
-      "simpleviz notes.md opens a markdown file rendered, in a centered column — headings, emphasis, quotes, lists and task lists, links, pictures, tables, footnotes, code; Edit switches to the plain text, Read back. Its links to graphs and md files follow on click — [text](sub/graph.edn), ![img](x.png), [text](other.md), reference links too; relative to the md file, never above the served folder. In the plain text a » in the gutter marks each line with such a link (»2 lists the links of that line). A graph or exported image opens to the right of the text, its link and » highlighted, and works like any graph; ⤢ full view opens it on its own, × closes it. A link to a graph in the md file's folder or below that isn't there yet offers, on the right, to create it empty or as a copy of another graph of the served folder — the copy keeps its :ref paths as written. A link with ?compare=next — [text](graph.edn?compare=next) — shows the graph compared with its fork graph-next.edn, refs followed inside it too. An md file opens in place of this one; the trail at the top leads back. Unsaved text is saved before you leave the page — when that fails you stay. A :ref to an .md file opens it the same way; the doc panel of :md-ref has the » gutter too."
+      "simpleviz notes.md opens a markdown file rendered, in a centered column — headings, emphasis, quotes, lists and task lists, links, pictures, tables, footnotes, code; Edit switches to the plain text, Read back. Its links to graphs and md files follow on click — [text](sub/graph.edn), ![img](x.png), [text](other.md), reference links too; [text](graph.edn#api) opens the graph with that node or box selected, #web,api with the edge between the two; relative to the md file, never above the served folder. In the plain text a » in the gutter marks each line with such a link (»2 lists the links of that line). A graph or exported image opens to the right of the text, its link and » highlighted, and works like any graph; ⤢ full view opens it on its own, × closes it. A link to a graph in the md file's folder or below that isn't there yet offers, on the right, to create it empty or as a copy of another graph of the served folder — the copy keeps its :ref paths as written. A link with ?compare=next — [text](graph.edn?compare=next) — shows the graph compared with its fork graph-next.edn, refs followed inside it too. An md file opens in place of this one; the trail at the top leads back. Unsaved text is saved before you leave the page — when that fails you stay. A :ref to an .md file opens it the same way; the doc panel of :md-ref has the » gutter too."
       "A table cell starting with =( is a formula: the cell shows its result, the formula on hover. Columns are letters, rows the body rows from 1: (sum :b) adds column b, (sum :a 4 8 :b 1 4) rows 4 to 8 of a and 1 to 4 of b; table, avg, count, min and max take the same ranges, the rest is plain Clojure. A ```simpleviz-table block right above the table formats cells: pairs of a range and a fn, run top to bottom on each cell's value (and its place, {:row :col :raw}) — [:c] #(str %1 \" €\") shows what it returns, [:d] (fn [v _] {:color \"red\"}) colours the cell (:color, :background, :border, plus :text). Formulas see the plain values; formula cells are in no range. A block starting >> [sales](data/sales.csv) (then optionally >> [:item :qty] — fields, needed for .json, .jsonl, .edn) puts data behind the table: its formulas then address the data — columns in the order of the fields, rows the records — and (rows) gives every record as a map {:a … :b …}."
       "A ```simpleviz-chart-table block right below a table shows it as a chart — {:kind :bar :x :a :y [:b :c]}, :kind :bar, :line or :scatter, plus :rows [1 4], :stack true, :horizontal true, :title — and its Table button switches to the table and back; a formula is charted by its number. A ```simpleviz-chart block charts a data file alone: >> [sales](sales.csv), then >> [\"units\" \"price\"], its fields as the letters, then the map."
       "Present shows the page as slides: a line of just --- starts the next one, and a slide whose first line is > [text](path) — > and just a link, any other > line stays a quote; >> works too — shows that graph, md file, picture or video beside its text (a graph link with ?compare=next shows it compared with its fork). → or space steps forward, ← back, Home and End jump; Esc leaves. The graph can be hovered, inspected, panned and collapsed, not edited. A slide whose first line is ?? name asks a question: its - [ ] lines are the choices, [x] the right one; ??? asks for Submit before → goes on, then shows the right choice and the explanation indented under the one picked. The answers are kept in talk.answers.edn beside talk.md.")
@@ -2384,6 +2384,23 @@
                         (or (graph-file @state) (:path (:graph @state)))))))))
     (swap! state assoc :pending-focus nil :focus-center false)))
 
+(defn- resolve-focus!
+  "Turn a :pending-focus that is a link's name for an element (\"#api\",
+  \"#web,api\") into its scene id in graph g, and open the boxes around
+  it. One g doesn't have is reported and dropped."
+  [g]
+  (let [pf (:pending-focus @state)]
+    (when (and (some? pf) (.startsWith pf "#"))
+      (let [el (.slice pf 1)
+            id (editor/find-element g el)]
+        (if (some? id)
+          (let [around (editor/boxes-around g id)]
+            (swap! state (fn [st]
+                           (assoc st :pending-focus id
+                                  :collapsed-boxes (set (remove (fn [b] (contains? around b)) (:collapsed-boxes st)))))))
+          (swap! state assoc :pending-focus nil :focus-center false
+                 :nav-error (str "no node, box or edge " el " in " (or (graph-file @state) (:path g)))))))))
+
 (defn- show-layout!
   "Show a layout-cache entry: its colors, layout and scene — animated
   from the scene before when the step changed; while presenting, the
@@ -2584,21 +2601,22 @@
                                                   (:step-error st))
                                     :steps (mapv (fn [s] {:name (:name s) :edits (:edits s)}) (or (:steps raw) []))
                                     :edit-target (resolve-edit-target g (:edit-target st)))))
+              (resolve-focus! g)
               ;; big graphs open as a collapsed overview: all top-level boxes
               ;; start folded, drill in from there (also makes the first ELK
-              ;; run cheap). Small graphs open fully expanded. The box holding
-              ;; a URL's focus stays open, so the focused element has a scene
+              ;; run cheap). Small graphs open fully expanded. The boxes holding
+              ;; a URL's or link's focus stay open, so the focused element has a scene
               ;; item to select (load-nav! clears :graph: every navigation
               ;; comes through here).
               (when (and first-load?
                          (> (.-length (js/Object.keys (:nodes g))) 500))
                 (let [pf (:pending-focus @state)
-                      keep-open (when (some? pf) (editor/top-box-of (:parent-of g) pf))]
+                      keep-open (if (some? pf) (editor/boxes-around g pf) #{})]
                   (swap! state assoc :collapsed-boxes
                          (set (keep (fn [b]
                                       (when (and (nil? (get (:parent-of g)
                                                             (str "b:" (:name b))))
-                                                 (not= (:name b) keep-open))
+                                                 (not (contains? keep-open (:name b))))
                                         (:name b)))
                                     (:boxes g))))))
               (js-await (relayout!))
@@ -2779,26 +2797,39 @@
   [side & [compare]]
   (let [compare (if (and (some? side) (some? compare)) compare nil)]
     (swap! graph-gen inc)
-    (swap! state (fn [st] (merge st per-file {:side side :compare compare})))
+    ;; an element a link named waits for the graph that link opened
+    (swap! state (fn [st] (merge st per-file {:side side :compare compare :pending-focus nil})))
     (.clear layout-cache)
     (reset! last-mtime nil)
     (canvas/refit-next!)
     (replace-query! (editor/with-compare (editor/with-side js/location.search side) compare))))
 
+(defn- ^:async focus-side!
+  "Select and center element `el` (as a link names it) of the graph shown
+  beside the md page; one still loading does it once it is there."
+  [el]
+  (swap! state assoc :pending-focus (str "#" el) :focus-center true :nav-error nil)
+  (when-let [g (:graph @state)]
+    (resolve-focus! g)
+    (when (some? (:pending-focus @state)) (js-await (relayout!)))))
+
 (defn- ^:async open-side!
   "Show the graph at root-relative `path` beside the md page, compared
   under `compare` when given, creating it first when `create?` (as
   following a link to it would), at the step a slide's ?step= `step`
-  names when given (apply-step!)."
-  [path create? & [compare step]]
+  names when given (apply-step!), with element `el` selected when the
+  link names one."
+  [path create? & [compare step el]]
   (let [st @state]
     (if (and (= path (:side st)) (editor/same-compare? compare (:compare st)))
-      (when (some? step) (js-await (apply-step! step)))
+      (do (when (some? step) (js-await (apply-step! step)))
+          (when (some? el) (js-await (focus-side! el))))
       (do (when create?
             (try (js-await (.text (js-await (post-json "api/create" (editor/create-body "new" path compare)))))
                  (catch :default _ nil)))
           (show-side! path compare)
           (when (some? step) (swap! state assoc :pending-step {:step step}))
+          (when (some? el) (swap! state assoc :pending-focus (str "#" el) :focus-center true))
           (js-await (tick))))))
 
 (defn- close-side!
@@ -2812,8 +2843,9 @@
   or below: show it beside the page when it is there, else offer beside
   the page to start it empty or as a copy of a graph of the served
   folder. Under `compare` (the link's ?compare=) it is checked, and
-  created, as that comparison's side — no copies there."
-  [path compare]
+  created, as that comparison's side — no copies there. `el` is the
+  element the link names, or nil."
+  [path compare el]
   (let [gen (swap! side-gen inc)
         out (js-await (json-of (js/fetch (str "api/graphs" (editor/with-compare (str "?path=" (js/encodeURIComponent path)) compare)))
                                "the server did not answer"))]
@@ -2821,7 +2853,7 @@
       ;; another link was followed, or the page left, meanwhile
       (not= gen @side-gen) nil
       (some? (:error out)) (swap! state assoc :nav-error (:error out))
-      (:exists out) (js-await (open-side! path false compare))
+      (:exists out) (js-await (open-side! path false compare nil el))
       :else (do (when (some? (:side @state)) (close-side!))
                 (swap! state assoc :side-choose {:path path :compare compare
                                                  :files (:files out) :truncated (:truncated out)
@@ -3602,7 +3634,8 @@
   the trail. An .edn target is first created as an empty graph when
   missing (from the md page always, from the docked panel when the
   graph shown is editable) — as follow ref does. A graph shows under
-  the link's ?compare=, when it has one."
+  the link's ?compare=, and with its #element selected, when it has
+  them."
   [l]
   (let [st @state
         md (:md st)
@@ -3617,11 +3650,12 @@
       (let [c (editor/follow-compare path (:compare l) nil)]
         (if (and (editor/downstream-graph? (:path md) path)
                  (not (and (= path (:side st)) (editor/same-compare? c (:compare st)))))
-          (js-await (offer-side! path c))
-          (js-await (open-side! path (.endsWith (.toLowerCase path) ".edn") c))))
+          (js-await (offer-side! path c (:element l)))
+          (js-await (open-side! path (.endsWith (.toLowerCase path) ".edn") c nil (:element l)))))
       :else
       (js-await (follow-to! path {:create? (and (= kind "graph") (.endsWith (.toLowerCase path) ".edn")
                                                 (or (:page md) (current-edit-target-editable? st)))
+                                  :focus (when (some? (:element l)) (str "#" (:element l)))
                                   :link? true :compare (:compare l)})))))
 
 (defn- ^:async post-edit!

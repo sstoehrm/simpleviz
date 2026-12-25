@@ -195,7 +195,9 @@
 
 (deftest a-reply-past-its-budget-is-cut-off
   (let [t0 (System/currentTimeMillis)
-        out (calc/evaluate-tables [{:cells [["1" "=(apply str (repeat 8388608 \"x\"))" "=(sum :a)"]]}])]
+        ;; 8 MiB by doubling: built char by char it passes the formula's own
+        ;; second on a busy machine, and that error is a different one
+        out (calc/evaluate-tables [{:cells [["1" "=(reduce (fn [s _] (str s s)) \"x\" (range 23))" "=(sum :a)"]]}])]
     (is (< (- (System/currentTimeMillis) t0) 2500) "killed on overflow, not at the deadline")
     (is (re-find #"over \d+ MiB" (str (get-in out [0 :results 0 1 :error]))))
     (is (some? (get-in out [0 :results 0 2 :error])) "the whole reply is lost, every formula fails")))

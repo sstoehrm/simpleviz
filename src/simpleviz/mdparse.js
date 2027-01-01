@@ -720,6 +720,8 @@ export function noteBlocks(doc, label) {
 // pending, so a footnote used only in one doesn't count.
 export function tables(doc) {
   const order = new Set(), out = [];
+  // a cell is a list of nodes, not a node: ["note"] is the text "note"
+  const cell = c => c.forEach(walk);
   const walk = x => {
     if (!Array.isArray(x)) return;
     switch (x[0]) {
@@ -728,9 +730,9 @@ export function tables(doc) {
       case "solo": out.push(x); return;
       case "table": {
         out.push(x);
-        x[3].forEach(walk);
+        x[3].forEach(cell);
         const body = x[4];
-        x[5].forEach((row, r) => row.forEach((c, k) => { if (!body[r][k].startsWith("=(")) walk(c); }));
+        x[5].forEach((row, r) => row.forEach((c, k) => { if (!body[r][k].startsWith("=(")) cell(c); }));
         return;
       }
       default: for (let k = 1; k < x.length; k++) walk(x[k]);

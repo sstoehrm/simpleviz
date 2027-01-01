@@ -132,6 +132,19 @@
     (assert/deepEqual (calc-tables "| a | b |\n|--|--|\n| 1 |") [{:cells [["1" ""]] :defs nil}])
     (assert/deepEqual (calc-tables "no tables") [])))
 
+(test "calc: a cell that is just a parsed node's name is text, in the header and the body"
+  (fn []
+    (doseq [w ["note" "link" "table" "solo" "fence"]]
+      (assert/deepEqual (calc-tables (str "| " w " | x |\n|--|--|\n| a | =(+ 1 2) |"))
+                        [{:cells [["a" "=(+ 1 2)"]] :defs nil}])
+      (assert/deepEqual (calc-tables (str "| a | x |\n|--|--|\n| " w " | =(+ 1 2) |"))
+                        [{:cells [[w "=(+ 1 2)"]] :defs nil}]))))
+
+(test "calc: a footnote a cell starts with counts, so its tables do"
+  (fn []
+    (assert/deepEqual (calc-tables "| a |\n|--|\n| [^n] |\n\n[^n]: one\n\n    | b |\n    |--|\n    | =(+ 1 2) |")
+                      [{:cells [["[^n]"]] :defs nil} {:cells [["=(+ 1 2)"]] :defs nil}])))
+
 (test "calc: cells show their result, style or error, formulas … while they run; the def block hides"
   (fn []
     (let [pending (md calc-doc)

@@ -210,7 +210,8 @@ codex_plugin() {
 
 grok_plugin() {
   echo "Grok: simpleviz plugin"
-  if grok plugin marketplace list | grep -Eq '^ *simpleviz: '; then
+  # older groks print "  simpleviz: <url>", newer ones "simpleviz  local  <url>"
+  if grok plugin marketplace list | grep -Eq '^ *simpleviz(:|[[:space:]])'; then
     grok plugin marketplace update simpleviz || return 1
   else
     grok plugin marketplace add sstoehrm/simpleviz || return 1

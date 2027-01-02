@@ -195,18 +195,25 @@
              "plugin list --json" ["[]" "[{\"id\": \"simpleviz@simpleviz\"}]"]}
    "codex" {"plugin marketplace list" ["MARKETPLACE ROOT" "MARKETPLACE ROOT\nsimpleviz /x"]}
    "grok" {"plugin marketplace list" ["No marketplace sources configured."
-                                      "  simpleviz: https://github.com/sstoehrm/simpleviz.git"]
+                                      (str "other      local   https://github.com/x/other.git\n"
+                                           "simpleviz  local   https://github.com/sstoehrm/simpleviz.git")]
            "plugin list" ["  other-1: other [local: /y] (market)"
                           (str "  other-1: other [local: /y] (market)\n"
                                "  simpleviz-3fb8b6e1: simpleviz [local: /x/plugins/simpleviz] (simpleviz)")]}})
+
+(def ^:private system-tools
+  "What the launcher's update runs besides the agent CLIs and curl."
+  ["bash" "env" "cat" "grep" "sed" "mktemp" "rm"])
 
 (defn- update-ai!
   "Run `update` + `args` with VERSION already the latest release, and stub
   agent CLIs (`tools`: \"claude\"/\"codex\"/\"grok\"/\"agy\") on a PATH without
   the real ones; `installed` names the tools that already have the
-  marketplace and the plugin, `failing` those whose every write fails.
+  marketplace and the plugin, `failing` those whose every write fails,
+  `outputs` what the CLIs' list commands print. The PATH has nothing but
+  the stubs and system-tools, so an agent CLI in /usr/bin never runs.
   {:exit :err :out :calls [\"claude plugin ...\" ...]}."
-  [args & {:keys [tools installed failing]}]
+  [args & {:keys [tools installed failing outputs] :or {outputs list-outputs}}]
   (let [script (write-launcher!)
         tmp (fs/create-temp-dir {:prefix "simpleviz-update-ai"})
         home (fs/path tmp "home")
@@ -219,18 +226,21 @@
       (fs/create-dirs home)
       (fs/create-dirs bin)
       (spit (str (fs/path home "VERSION")) "v9.9.9\n")
+      (doseq [t system-tools]
+        (fs/create-sym-link (fs/path bin t) (fs/which t)))
       (stub! "curl" "echo '\"tag_name\": \"v9.9.9\"'\n")
       (doseq [t tools]
         (stub! t (str "echo \"" t " $*\" >>'" calls "'\n"
                       "case \"$*\" in\n"
-                      (apply str (for [[args outs] (get list-outputs t)]
+                      (apply str (for [[args outs] (get outputs t)]
                                    (str "  '" args "') printf '%s\\n' '"
                                         (get outs (if (contains? installed t) 1 0)) "' ;;\n")))
                       "  *) " (if (contains? failing t) "exit 1" "true") " ;;\n"
                       "esac\n")))
       (let [res (apply p/shell {:out :string :err :string :continue true
                                 :extra-env {"SIMPLEVIZ_HOME" (str home)
-                                            "PATH" (str bin ":/usr/bin:/bin")}}
+                                            "HOME" (str home)
+                                            "PATH" (str bin)}}
                        "bash" script "update" args)]
         (assoc (select-keys res [:exit :out :err])
                :calls (if (fs/exists? calls)
@@ -264,6 +274,20 @@
             ;; agy has no update: install replaces the copy that's there
             "agy plugin install https://github.com/sstoehrm/simpleviz/tree/main/plugins/simpleviz"]
            calls))))
+
+(deftest update-ai-reads-the-marketplaces-of-older-and-newer-groks
+  (doseq [[market there?] [["  simpleviz: https://github.com/sstoehrm/simpleviz.git" true]
+                           ["simpleviz                local   https://github.com/sstoehrm/simpleviz.git" true]
+                           ["simpleviz-fork  local   https://github.com/x/simpleviz.git" false]]]
+    (let [{:keys [exit err calls]}
+          (update-ai! ["+ai"] :tools ["grok"] :installed #{"grok"}
+                      :outputs (assoc-in list-outputs ["grok" "plugin marketplace list" 1] market))]
+      (is (= 0 exit) err)
+      (is (= (if there?
+               "grok plugin marketplace update simpleviz"
+               "grok plugin marketplace add sstoehrm/simpleviz")
+             (first calls))
+          market))))
 
 (deftest update-ai-takes-the-tools-on-the-path
   (let [{:keys [exit calls]} (update-ai! ["+ai"] :tools ["codex"])]

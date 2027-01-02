@@ -85,6 +85,40 @@
     (assert/deepEqual (sk/without ["a" "b" "c"] [0 2]) ["b"])
     (assert/deepEqual (sk/replaced ["a" "b" "c"] [0 2] ["x" "y"]) ["x" "b" "y"])))
 
+(test "several are resized together by the corners of the frame around them"
+  (fn []
+    (let [a {:shape "rect" :at [10 10] :size [20 20]}
+          b {:shape "line" :from [50 10] :to [110 60]}
+          t {:shape "text" :at [10 40] :text "ab" :font-size 10}
+          both [a b t]]
+      (assert/deepEqual (sk/frame both measure) {:x 10 :y 10 :w 100 :h 50})
+      (assert/deepEqual (mapv :id (sk/frame-handles both measure)) ["nw" "ne" "sw" "se"])
+      (assert/deepEqual (sk/resize-all both "se" 210 60 false measure)
+                        [{:shape "rect" :at [10 10] :size [40 20]} {:shape "line" :from [90 10] :to [210 60]}
+                         {:shape "text" :at [10 40] :text "ab" :font-size 10}])
+      ;; keep: the larger of the two directions counts, for both
+      (assert/deepEqual (sk/resize-all both "se" 210 60 true measure)
+                        [{:shape "rect" :at [10 10] :size [40 40]} {:shape "line" :from [90 10] :to [210 110]}
+                         {:shape "text" :at [10 70] :text "ab" :font-size 20}])
+      ;; the corner across stays
+      (assert/deepEqual (:at (first (sk/resize-all both "nw" 60 35 false measure))) [60 35])
+      ;; a picture keeps its proportions
+      (assert/deepEqual (:size (second (sk/resize-all [a {:shape "image" :src "a.png" :at [40 10] :size [20 10]}] "se" 110 30 false measure))) [40 20])
+      ;; never inside out, and a flat frame stays flat
+      (assert/deepEqual (sk/frame (sk/resize-all [a b] "se" -500 -500 false measure) measure) {:x 10 :y 10 :w 4 :h 4})
+      (assert/deepEqual (sk/resize-all [line line] "se" 200 90 false measure)
+                        (let [l {:shape "line" :from [0 0] :to [200 0]}] [l l])))))
+
+(test "zooming keeps the point under the pointer and stays inside the whole"
+  (fn []
+    (let [base {:x -10 :y -10 :w 400 :h 200}]
+      (assert/deepEqual (sk/zoomed base base 90 40 2) {:w 200 :h 100 :x 40 :y 15})
+      ;; at a corner, and out again past all of it
+      (assert/deepEqual (sk/zoomed base base -10 -10 2) {:w 200 :h 100 :x -10 :y -10})
+      (assert/ok (nil? (sk/zoomed {:x 40 :y 15 :w 200 :h 100} base 90 40 0.5)))
+      (assert/equal (:w (sk/zoomed base base 0 0 1000)) 25)
+      (assert/deepEqual (sk/panned {:x 40 :y 15 :w 200 :h 100} base 999 -999) {:x 190 :y -10 :w 200 :h 100}))))
+
 (test "an area takes what is wholly inside, dragged from any corner"
   (fn []
     (let [objs [rect line {:shape "star"} pen label]]

@@ -1,6 +1,6 @@
 (ns sketch
   "The :sketch of a node: a vector of objects, back to front, drawn on a
-  page of :sketch-size's proportions, its longer side PAGE units. What
+  page of its :sketch-ratio, its longer side PAGE units. What
   counts as a size and as an object, shared by the server, which warns,
   and the page, which draws (squint compiles it)."
   (:require [clojure.string :as str]
@@ -8,16 +8,23 @@
 
 (def PAGE 400)
 
+;; the proportions the page offers, [width height]
+(def RATIOS [[1 1] [4 3] [16 9] [3 4] [9 16]])
+(def DEFAULT-RATIO [4 3])
+
+;; :sketch-scale: how large a node shows its sketch, the longer side in
+;; the graph's units
+(def SCALES [["small" 120] ["medium" 240] ["large" 640] ["huge" 1366]])
+(def DEFAULT-SCALE "medium")
+
+;; the longer side of the .png a sketch with a ratio or scale syncs to
+(def FILE-PIXELS 1920)
+
 (def DEFAULT-SIZE [240 180])
 
 ;; the shortest and longest side a :sketch-size may have, pixels
 (def MIN-PIXELS 8)
 (def MAX-PIXELS 1920)
-
-;; what the page's size selector offers, pixels
-(def SQUARES [[16 16] [32 32] [64 64] [128 128] [256 256] [512 512] [768 768]])
-(def RECTANGLES [[128 64] [160 120] [240 180] [320 180] [400 300] [640 480] [1024 768] [1366 768]
-                 [180 240] [768 1024]])
 
 (def SHAPES ["rect" "ellipse" "line" "arrow" "text" "pen" "image"])
 
@@ -34,10 +41,75 @@
   (and (vector? v) (= 2 (count v))
        (every? (fn [n] (and (number? n) (<= MIN-PIXELS n MAX-PIXELS) (zero? (mod n 1)))) v)))
 
-(defn size
-  "The [width height] in pixels the sketch in `attrs` shows at."
+(defn ratio?
+  "Is v a :sketch-ratio, [width height] in whole numbers, neither side
+  over ten times the other?"
+  [v]
+  (and (vector? v) (= 2 (count v))
+       (every? (fn [n] (and (number? n) (<= 1 n 100) (zero? (mod n 1)))) v)
+       (<= (apply max v) (* 10 (apply min v)))))
+
+(defn- scale-side
+  "The longer side a :sketch-scale v stands for, nil for anything else."
+  [v]
+  (let [s #?(:clj (if (keyword? v) (name v) v) :default v)]
+    (some (fn [[n side]] (when (= n s) side)) SCALES)))
+
+(defn scale? [v] (some? (scale-side v)))
+
+(defn- whole [n] #?(:clj (Math/round (double n)) :default (js/Math.round n)))
+
+(defn- sized
+  "[width height] of `ratio`, the longer side `side`."
+  [[w h] side]
+  (let [k (/ side (max w h))] [(whole (* k w)) (whole (* k h))]))
+
+(defn ratio
+  "The [width height] proportions of the sketch in `attrs`: of a
+  :sketch-size the one offered that is as good as it, else its own."
   [attrs]
-  (let [v (:sketch-size attrs)] (if (size? v) v DEFAULT-SIZE)))
+  (let [v (:sketch-size attrs)]
+    (cond
+      (size? v) (let [[w h] v
+                      near? (fn [[rw rh]] (< (abs (- (/ (* w rh) (* h rw)) 1)) 0.01))]
+                  (or (some (fn [r] (when (near? r) r)) RATIOS)
+                      (let [g (loop [a w b h] (if (zero? b) a (recur b (mod a b))))]
+                        [(/ w g) (/ h g)])))
+      (ratio? (:sketch-ratio attrs)) (:sketch-ratio attrs)
+      :else DEFAULT-RATIO)))
+
+(defn scale
+  "The name of the scale the sketch in `attrs` shows at, nil when its
+  :sketch-size says it in pixels."
+  [attrs]
+  (when-not (size? (:sketch-size attrs))
+    (let [v (:sketch-scale attrs)
+          side (or (scale-side v) (scale-side DEFAULT-SCALE))]
+      (some (fn [[n s]] (when (= s side) n)) SCALES))))
+
+(defn nearest-scale
+  "The name of the scale closest to [w h] pixels."
+  [[w h]]
+  (let [side (max w h)
+        off (fn [[_ s]] (/ (max s side) (min s side)))]
+    (first (reduce (fn [a b] (if (< (off b) (off a)) b a)) SCALES))))
+
+(defn size
+  "The [width height] the sketch in `attrs` shows at: its :sketch-size,
+  else its :sketch-ratio at its :sketch-scale."
+  [attrs]
+  (let [v (:sketch-size attrs)]
+    (if (size? v) v (sized (ratio attrs) (scale-side (scale attrs))))))
+
+(defn file-size
+  "The [width height] in pixels of the file the sketch in `attrs` syncs
+  to. One with neither ratio nor scale keeps the size it shows at, so
+  files written before there were any stay as they are."
+  [attrs]
+  (if (and (not (size? (:sketch-size attrs)))
+           (or (ratio? (:sketch-ratio attrs)) (scale? (:sketch-scale attrs))))
+    (sized (ratio attrs) FILE-PIXELS)
+    (size attrs)))
 
 (defn page
   "The [width height] of the page, in its units, of a sketch shown at

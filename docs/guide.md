@@ -776,22 +776,34 @@ page, and the node shows it above its name.
   empty spot, with area from anywhere, also on top of an object. It takes
   what is wholly inside; with Shift it adds to the selection, and Shift+click
   adds or removes one object. Moving, arrow keys, color, fill, `d`, `]`, `[`
-  and Delete then act on all of them.
+  and Delete then act on all of them, and the corners of the frame around
+  them resize them together: Shift keeps the proportions, as a picture
+  among them always does.
 - With select, drag an object to move it and its handles to resize it;
   Shift keeps its proportions. Arrow keys nudge it, by 10 with Shift. `d`
   duplicates, `]` and `[` bring it to the front and the back, Delete
   removes. Double-click a shape or a label to type into it.
+- Scroll over the sketch to zoom in and out around the pointer, or press
+  `+` and `-`; `0`, or the percentage at the top, shows all of it again.
+  Hold Space and drag, or drag with the middle mouse button, to move around.
+  Zooming changes nothing in the file.
 - Every change is saved to the graph file, which rewrites the `:sketch`:
   comments inside it are lost. Ctrl+Z in the sketch undoes
   what you changed since you opened it. Esc closes it.
-- **Size** is the pixels the sketch takes in the node: squares from 16 × 16
-  to 768 × 768 and rectangles up to 1366 × 768. In the file, any
-  `:sketch-size [width height]` from 8 to 1920 works. The drawing grows and
-  shrinks with the size; what no longer fits the page is cut off, and shows
-  dimmed in the editor.
+- **Ratio** is the sketch's width to its height: 1:1, 4:3, 16:9, 3:4 or
+  9:16, in the file `:sketch-ratio [16 9]`. Objects keep their place when it
+  changes; what no longer fits the page is cut off, and shows dimmed in the
+  editor.
+- **In the node** is how large the node shows it: small, medium, large or
+  huge, in the file `:sketch-scale :large`. The drawing is a vector graphic
+  and grows with it.
+- For an exact size in pixels, an icon's say, write `:sketch-size [32 32]`
+  in the file, 8 to 1920 a side; it counts instead of the two. Choosing a
+  ratio or a size in the editor replaces it.
 - **Sync to** names a `.png` or `.svg`, relative to the graph's file, that
-  the sketch is written to whenever it changes, at that size and without a
-  background. It is the node's `:sync`. Your browser draws it, so the file
+  the sketch is written to whenever it changes, without a background. An
+  `.svg` is a vector graphic, sharp at any size; a `.png` is 1920 pixels on
+  its longer side, or as large as a `:sketch-size` says. It is the node's `:sync`. Your browser draws it, so the file
   follows while the graph is open in the page; `simpleviz export` doesn't
   write it. A picture that is there already and wasn't written this way is
   never overwritten, nor is the one of another graph: a fork served on its
@@ -800,7 +812,8 @@ page, and the node shows it above its name.
 In the file:
 
     {:nodes {:login {:name "Login page"
-                     :sketch-size [240 180]
+                     :sketch-ratio [4 3]
+                     :sketch-scale :medium
                      :sync "img/login.png"
                      :sketch [{:shape :rect :at [20 20] :size [360 260] :text "Log in"}
                               {:shape :arrow :from [40 60] :to [120 60] :color "#1971c2"}
@@ -808,7 +821,7 @@ In the file:
                               {:shape :image :src "img/logo.svg" :at [300 40] :size [60 60]}
                               {:shape :pen :points [[40 200] [60 190] [80 205]]}]}}}
 
-The longer side of the page is 400 units, whatever the size in pixels, and
+The longer side of the page is 400 units, whatever its size, and
 later objects cover earlier ones. `:rect`, `:ellipse`, `:line` and
 `:arrow` (`:from`, `:to`), `:text`, `:pen` and `:image` are the shapes;
 all but `:image` take a `:color`, and `:fill true` tints a rectangle or

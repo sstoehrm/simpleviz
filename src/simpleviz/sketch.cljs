@@ -165,6 +165,55 @@
              :at [(whole (if west? (- fx nw) fx)) (whole (if north? (- fy nh) fy))]
              :size [nw nh]))))
 
+(defn frame
+  "The box {:x :y :w :h} around all of `os`."
+  [os measure]
+  (let [bs (mapv (fn [o] (bounds o measure)) os)
+        x (apply js/Math.min (mapv :x bs))
+        y (apply js/Math.min (mapv :y bs))]
+    {:x x :y y
+     :w (- (apply js/Math.max (mapv (fn [b] (+ (:x b) (:w b))) bs)) x)
+     :h (- (apply js/Math.max (mapv (fn [b] (+ (:y b) (:h b))) bs)) y)}))
+
+(defn frame-handles
+  "The corners several objects `os` are resized by together."
+  [os measure]
+  (let [{:keys [x y w h]} (frame os measure)]
+    [{:id "nw" :x x :y y} {:id "ne" :x (+ x w) :y y}
+     {:id "sw" :x x :y (+ y h)} {:id "se" :x (+ x w) :y (+ y h)}]))
+
+(defn resize-all
+  "Objects `os` resized together, the corner `id` of their frame dragged
+  to x, y and the one across staying. Their proportions stay with
+  `keep?`, and always with a picture among them. A label's font grows
+  with the smaller of the two directions, so it keeps its room."
+  [os id x y keep? measure]
+  (let [{fx :x fy :y :keys [w h]} (frame os measure)
+        west? (.includes id "w")
+        north? (.includes id "n")
+        ;; the corner across
+        cx (if west? (+ fx w) fx)
+        cy (if north? (+ fy h) fy)
+        factor (fn [d side] (if (pos? side) (/ (js/Math.max MIN-SIDE d) side) nil))
+        kx (factor (if west? (- cx x) (- x cx)) w)
+        ky (factor (if north? (- cy y) (- y cy)) h)
+        keep? (or keep? (some (fn [o] (= "image" (:shape o))) os))
+        k (js/Math.max (or kx 0) (or ky 0))
+        ;; a frame without width or height keeps none
+        kx (cond (nil? kx) 1 keep? k :else kx)
+        ky (cond (nil? ky) 1 keep? k :else ky)
+        at (fn [[px py]] [(tenth (+ cx (* kx (- px cx)))) (tenth (+ cy (* ky (- py cy))))])]
+    (mapv (fn [o]
+            (case (:shape o)
+              ("line" "arrow") (assoc o :from (at (:from o)) :to (at (:to o)))
+              "pen" (assoc o :points (mapv at (:points o)))
+              "text" (assoc o :at (at (:at o))
+                            :font-size (js/Math.max 6 (js/Math.min 300 (tenth (* (js/Math.min kx ky) (font-size o))))))
+              (let [[sw sh] (:size o)]
+                (assoc o :at (at (:at o))
+                       :size [(js/Math.max 1 (tenth (* kx sw))) (js/Math.max 1 (tenth (* ky sh)))]))))
+          os)))
+
 (defn- thin
   "Points `pts` without those closer than `tol` to the line their
   neighbours draw (Ramer-Douglas-Peucker)."
@@ -204,6 +253,29 @@
                        0 (range 1 (count pts)))]
         (when (> ps 1) {:shape "pen" :points pts}))
       nil)))
+
+;; --- the part shown --------------------------------------------------------
+
+(def ^:private MAX-ZOOM 16)
+
+(defn panned
+  "The part `area` {:x :y :w :h} of the whole `base` moved to x, y, kept
+  inside it."
+  [area base x y]
+  (let [within (fn [v lo size part] (js/Math.max lo (js/Math.min v (- (+ lo size) part))))]
+    (assoc area
+           :x (within x (:x base) (:w base) (:w area))
+           :y (within y (:y base) (:h base) (:h area)))))
+
+(defn zoomed
+  "The part of `base` shown after zooming `area` by `factor` (above 1:
+  in), the point x, y staying where it is; nil when that is all of it."
+  [area base x y factor]
+  (let [w (js/Math.max (/ (:w base) MAX-ZOOM) (/ (:w area) factor))
+        k (/ w (:w area))]
+    (when (< w (* 0.999 (:w base)))
+      (panned {:w w :h (* k (:h area))} base
+              (- x (* k (- x (:x area)))) (- y (* k (- y (:y area))))))))
 
 ;; `is`: indexes, ascending; the objects there keep their order
 (defn picked [objs is] (mapv (fn [i] (nth objs i)) is))

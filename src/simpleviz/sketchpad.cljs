@@ -11,6 +11,8 @@
 ;;   {:id node id  :ro view only  :objs the objects shown  :sel the
 ;;    indexes of those selected, ascending
 ;;    :tool  :color  :fill for what is drawn next  :typing {:i :text :obj}
+;;    :view the part shown when zoomed in {:x :y :w :h}, nil: all of it
+;;    :grab is Space held, so a drag moves that part
 ;;    :files the pictures to pick from  :query  :error}
 ;; DOM-only, like canvas; app hands it what it needs (init!).
 
@@ -104,6 +106,8 @@
               (post-one! [{:op "undo"}] true)
               (patch! {:error "Nothing to undo in this sketch."})))))
 
+(defn- ratio-edn [[w h]] (str "[" w " " h "]"))
+
 ;; --- open and close -------------------------------------------------------
 
 (defn open!
@@ -115,9 +119,10 @@
       (reset! gesture nil)
       (swap! (state) assoc :chord nil
              :sketch {:id id :ro ro? :objs (or objs []) :sel [] :tool "select" :color nil :fill false
-                      :typing nil :files nil :query "" :error nil})
+                      :typing nil :view nil :grab false :files nil :query "" :error nil})
       (when (nil? objs)
-        (send! [(editor/set-attr-op (target id) "sketch" "[]" false)]))
+        (send! [(editor/set-attr-op (target id) "sketch" "[]" false)
+                (editor/set-attr-op (target id) "sketch-ratio" (ratio-edn sketch/DEFAULT-RATIO) false)]))
       (reset! posted 0))))
 
 (declare commit-typing!)
@@ -178,7 +183,15 @@
 
 ;; --- the canvas -----------------------------------------------------------
 
-(defn- area-now [] (canvas/sketch-area (:objs (pad)) (sketch/page (size-now))))
+(defn- whole-area [] (canvas/sketch-area (:objs (pad)) (sketch/page (size-now))))
+(defn- area-now [] (or (:view (pad)) (whole-area)))
+
+(defn- zoom!
+  "Zoom by `factor` around page point `at` [x y], nil: the middle."
+  [factor at]
+  (let [a (area-now)
+        [x y] (or at [(+ (:x a) (/ (:w a) 2)) (+ (:y a) (/ (:h a) 2))])]
+    (patch! {:view (sk/zoomed a (whole-area) x y factor)})))
 
 (defn- paint! []
   (when-let [el (js/document.getElementById "sketch-canvas")]
@@ -204,9 +217,13 @@
      ;; units a pixel: how near counts as on
      :k k}))
 
-(defn- handle-at [o x y k]
+(defn- handle-at
+  "The handle at x, y: of the one object in `os`, or of several together."
+  [os x y k]
   (some (fn [h] (when (and (<= (js/Math.abs (- x (:x h))) (* 8 k)) (<= (js/Math.abs (- y (:y h))) (* 8 k))) h))
-        (sk/handles o canvas/measure)))
+        (cond (empty? os) []
+              (= 1 (count os)) (sk/handles (first os) canvas/measure)
+              :else (sk/frame-handles os canvas/measure))))
 
 (defn- with-look
   "Object o in the color and fill chosen for what is drawn next."
@@ -223,16 +240,37 @@
 
 (defn- joined [a b n] (filterv (fn [i] (or (.includes a i) (.includes b i))) (range n)))
 
+(defn- wheel! [e]
+  (.preventDefault e)
+  (when-not (zero? (.-deltaY e))
+    (let [{:keys [x y]} (point-of e)]
+      (zoom! (if (neg? (.-deltaY e)) 1.1 (/ 1 1.1)) [x y]))))
+
+(defn- pan-from!
+  "Start moving the part shown."
+  [e sel]
+  (.preventDefault e)
+  (try (.setPointerCapture (.-currentTarget e) (.-pointerId e)) (catch :default _ nil))
+  (reset! gesture {:kind "pan" :sel sel :start [(.-clientX e) (.-clientY e)] :area (area-now) :k (:k (point-of e))}))
+
+(declare press-tool!)
+
 (defn- press! [e]
   (commit-typing!)
+  (let [{:keys [grab ro sel]} (pad)]
+    (if (or (= 1 (.-button e)) (and (zero? (.-button e)) (or grab ro)))
+      (pan-from! e sel)
+      (press-tool! e))))
+
+(defn- press-tool! [e]
   (let [{:keys [objs sel tool ro] :as p} (pad)
         {:keys [x y k]} (point-of e)]
     (when (and (not ro) (zero? (.-button e)))
       (try (.setPointerCapture (.-currentTarget e) (.-pointerId e)) (catch :default _ nil))
       (case tool
         "select"
-        (let [o (when (= 1 (count sel)) (get objs (nth sel 0)))
-              h (when (and (some? o) (nil? (sketch/problem o))) (handle-at o x y k))
+        (let [os (sk/picked objs sel)
+              h (when (every? (fn [o] (nil? (sketch/problem o))) os) (handle-at os x y k))
               i (when (nil? h) (sk/hit objs x y (* 6 k) canvas/measure))]
           (cond (some? h) (reset! gesture {:kind "resize" :sel sel :handle (:id h) :start [x y] :objs objs})
                 (and (some? i) (.-shiftKey e))
@@ -256,7 +294,7 @@
         (reset! gesture {:kind "draw" :sel [] :start [x y] :pts [[x y]] :objs objs})
         nil))))
 
-(defn- drag! [e]
+(defn- drag-tool! [e]
   (when-let [{:keys [kind sel handle start pts before]} @gesture]
     (let [{:keys [objs tool] :as p} (pad)
           {:keys [x y]} (point-of e)
@@ -265,14 +303,27 @@
       (swap! gesture merge
              (case kind
                "move" {:objs (sk/replaced objs sel (sk/move (sk/picked objs sel) (- x x0) (- y y0) page canvas/measure))}
-               "resize" (let [i (nth sel 0)
-                              o (get objs i)]
-                          {:objs (assoc objs i (sk/resize o handle x y (or (.-shiftKey e) (= "image" (:shape o))) canvas/measure))})
+               "resize" (let [os (sk/picked objs sel)
+                              o (first os)]
+                          {:objs (sk/replaced objs sel
+                                              (if (= 1 (count os))
+                                                [(sk/resize o handle x y (or (.-shiftKey e) (= "image" (:shape o))) canvas/measure)]
+                                                (sk/resize-all os handle x y (.-shiftKey e) canvas/measure)))})
                "area" {:to [x y] :sel (joined before (sk/in-area objs start [x y] canvas/measure) (count objs))}
                "draw" (let [pts (if (= tool "pen") (conj pts [x y]) [start [x y]])
                             o (sk/drawn tool pts page)]
                         {:pts pts :objs (if (some? o) (conj objs (with-look o p)) objs)})))
       (paint!))))
+
+(defn- drag! [e]
+  (let [{:keys [kind start area k]} (or @gesture {})]
+    (if (= kind "pan")
+      (let [[x0 y0] start]
+        (when (some? (:view (pad)))
+          (patch! {:view (sk/panned area (whole-area)
+                                    (- (:x area) (* k (- (.-clientX e) x0)))
+                                    (- (:y area) (* k (- (.-clientY e) y0))))})))
+      (drag-tool! e))))
 
 (defn- release! [_]
   (when-let [{:keys [kind sel pressed pts] :as g} @gesture]
@@ -287,6 +338,7 @@
             (change! (conj objs (with-look o p)) (if (= tool "pen") [] [(count objs)]))
             (paint!)))
         "area" (do (patch! {:sel sel :tool "select"}) (paint!))
+        "pan" (paint!)
         (cond (not (same? objs (:objs g))) (change! (:objs g) sel)
               ;; a click on one of several selects it alone
               (some? pressed) (do (patch! {:sel [pressed]}) (paint!))
@@ -406,18 +458,41 @@
 (defn- btn [label title on-click & [m]]
   [:button (merge {:type "button" :title title :on-click (fn [_] (on-click))} m) label])
 
-(defn- size-select [size]
-  (let [opt (fn [[w h]] [:option {:value (str w "x" h) :selected (same? [w h] size)} (str w " × " h)])
-        listed? (some (fn [s] (same? s size)) (into (vec sketch/SQUARES) sketch/RECTANGLES))]
-    [:label "Size "
-     (cond-> [:select {:id "sketch-size" :title "Pixels the sketch takes in the node, and in the file it syncs to"
-                       :on-change (fn [e]
-                                    (let [[w h] (.split (.. e -target -value) "x")]
-                                      (send! [(editor/set-attr-op (target (:id (pad))) "sketch-size" (str "[" w " " h "]") false)])
-                                      (.blur (.-target e))))}]
-       (not listed?) (conj (opt size))
-       true (conj (into [:optgroup {:label "Square"}] (mapv opt sketch/SQUARES))
-                  (into [:optgroup {:label "Rectangle"}] (mapv opt sketch/RECTANGLES))))]))
+(defn- reshape!
+  "Save ratio `r` and scale `s` for the sketch, in place of a size in
+  pixels."
+  [r s]
+  (let [t (target (:id (pad)))]
+    ;; the part zoomed to has the old proportions
+    (patch! {:view nil})
+    (send! (cond-> [(editor/set-attr-op t "sketch-ratio" (ratio-edn r) false)
+                    (editor/set-attr-op t "sketch-scale" (str ":" s) false)]
+             (some? (:sketch-size (attrs-of @(state)))) (conj (editor/del-attr-op t "sketch-size"))))))
+
+(defn- select-of [id title options chosen on-pick]
+  (into [:select {:id id :title title
+                  :on-change (fn [e] (on-pick (.. e -target -value)) (.blur (.-target e)))}]
+        (mapv (fn [[v label]] [:option {:value v :selected (= v chosen)} label]) options)))
+
+(defn- shape-selects
+  "The selects of the sketch's proportions and of how large its node
+  shows it. What the file has beyond those offered is offered too."
+  [attrs]
+  (let [r (sketch/ratio attrs)
+        s (sketch/scale attrs)
+        text (fn [[w h]] (str w ":" h))
+        ratios (mapv text sketch/RATIOS)
+        ratios (if (.includes ratios (text r)) ratios (into [(text r)] ratios))
+        [w h] (sketch/size attrs)
+        scales (mapv (fn [[n]] [n n]) sketch/SCALES)]
+    [:span {:class "sketch-group"}
+     [:label "Ratio "
+      (select-of "sketch-ratio" "The sketch's width to its height" (mapv (fn [t] [t t]) ratios) (text r)
+                 (fn [v] (reshape! (mapv js/Number (.split v ":")) (or s (sketch/nearest-scale [w h])))))]
+     [:label "In the node "
+      (select-of "sketch-scale" "How large the node shows the sketch"
+                 (if (some? s) scales (into [["" (str w " × " h " px")]] scales)) (or s "")
+                 (fn [v] (when (not= v "") (reshape! r v))))]]))
 
 (defn- sync! [text]
   (let [v (.trim text)
@@ -476,12 +551,19 @@
       (btn "To back" "To the back ([)" to-back! {:disabled none?})
       (btn "Delete" "Delete (Del)" remove! {:disabled none?})
       (btn "Undo" "Undo (Ctrl+Z)" undo!)]
-     [:div {:class "sketch-group"} (size-select (sketch/size attrs)) (sync-field attrs)]]))
+     [:div {:class "sketch-group"} (shape-selects attrs) (sync-field attrs)]]))
+
+(defn- zoom-view [{:keys [view]}]
+  (let [pct (if (some? view) (js/Math.round (* 100 (/ (:w (whole-area)) (:w view)))) 100)]
+    [:span {:class "sketch-group"}
+     (btn "−" "Zoom out (-)" (fn [] (zoom! (/ 1 1.5) nil)) {:aria-label "Zoom out" :disabled (nil? view)})
+     (btn (str pct "%") "Show all of it (0)" (fn [] (patch! {:view nil})) {:id "sketch-zoom" :disabled (nil? view)})
+     (btn "+" "Zoom in (+)" (fn [] (zoom! 1.5 nil)) {:aria-label "Zoom in"})]))
 
 (defn view
   "The editor open over the page, state `st`."
   [st]
-  (let [{:keys [id ro error tool files typing] :as p} (:sketch st)
+  (let [{:keys [id ro error tool files typing grab] :as p} (:sketch st)
         attrs (attrs-of st)
         area (area-now)
         ratio (/ (:w area) (:h area))
@@ -493,14 +575,18 @@
             :on-render (fn [{:keys [node lifecycle]}] (when (= lifecycle "mount") (.focus node)))}
       [:div {:class "player-bar"}
        [:span {:class "player-name"} (str (or (:name (node-of st)) id) (if ro " — view only" ""))]
+       (zoom-view p)
        (btn "×" "Close (Esc)" close! {:id "sketch-close" :class "box-close" :aria-label "Close"})]
       (when-not ro (tools-view p attrs))
       (when (or (some? error) (seq notes))
         [:p {:class "sketch-note" :role "status"} (or error (.join (mapv (fn [w] (.slice w (.-length own))) notes) "\n"))])
       [:div {:class "sketch-stage" :style {:width (str "min(88vw, calc(" (* 70 ratio) "vh))") :aspect-ratio (str ratio)}}
-       [:canvas {:id "sketch-canvas" :class (str "tool-" tool (when ro " ro"))
+       [:canvas {:id "sketch-canvas" :class (str "tool-" tool (when ro " ro") (when grab " grab"))
                  :on-render (fn [{:keys [lifecycle]}] (when (not= lifecycle "unmount") (paint!)))
                  :on-pointerdown press! :on-pointermove drag! :on-pointerup release! :on-pointercancel cancel-gesture!
+                 :on-wheel wheel!
+                 ;; a middle press would start the browser's own scrolling
+                 :on-mousedown (fn [e] (when (= 1 (.-button e)) (.preventDefault e)))
                  :on-dblclick enter-text!}]
        (when (some? typing) (typing-view p area))
        (when (some? files) (pictures-view p))]]]))
@@ -521,7 +607,15 @@
                            (some? @gesture) (cancel-gesture!)
                            (or (seq sel) (not= tool "select")) (patch! {:sel [] :tool "select"})
                            :else (close!))
-      (or ro field?) nil
+      field? nil
+      (and (or ctrl? (.-altKey e)) ro) nil
+      ;; Space on a button reached by the keyboard presses it
+      (and (= k " ") (not (and (= tag "BUTTON") (.matches (.-activeElement js/document) ":focus-visible"))))
+      (does (fn [] (when-not (:grab (pad)) (patch! {:grab true}))))
+      (and (not ctrl?) (or (= k "+") (= k "="))) (does (fn [] (zoom! 1.5 nil)))
+      (and (not ctrl?) (= k "-")) (does (fn [] (zoom! (/ 1 1.5) nil)))
+      (and (not ctrl?) (= k "0")) (does (fn [] (patch! {:view nil})))
+      ro nil
       (and ctrl? (= (.toLowerCase k) "z")) (does undo!)
       ctrl? nil
       (or (= k "Delete") (= k "Backspace")) (does remove!)
@@ -535,5 +629,10 @@
       (= k "[") (does to-back!)
       :else (when-let [tool (some (fn [[id _ key]] (when (= key k) id)) TOOLS)]
               (does (fn [] (take-tool! tool)))))))
+
+;; also when the window loses the keyboard with Space held
+(doseq [t ["keyup" "blur"]]
+  (js/window.addEventListener t (fn [e] (when (and (some? @env) (:grab (or (pad) {})) (or (= t "blur") (= (.-key e) " ")))
+                                          (patch! {:grab false})))))
 
 (js/window.addEventListener "resize" (fn [_] (when (and (some? @env) (some? (pad))) (paint!))))

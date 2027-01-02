@@ -737,7 +737,7 @@
   "Paint the sketch editor: `objs` of a sketch shown at `size` [w h]
   pixels on canvas element el, which shows `area` (sketch-area), what
   is outside the page dimmed; the objects at the indexes `sel` framed,
-  a single one with its handles; `marquee` [[x0 y0] [x1 y1]], in page
+  with the handles of the one, or of all together; `marquee` [[x0 y0] [x1 y1]], in page
   units, the area being selected. Strokes are as thick, to the page, as
   in the node."
   [el {:keys [objs size area sel marquee pictures]}]
@@ -766,20 +766,22 @@
     (set! (.-strokeStyle ctx) (:sub @palette))
     (set! (.-lineWidth ctx) 1)
     (.strokeRect ctx (- x 0.5) (- y 0.5) (inc (* k pw)) (inc (* k ph)))
-    (doseq [o (mapv (fn [i] (get objs i)) sel)]
-      (when (and (some? o) (nil? (sketch/problem o)))
-        (let [b (sk/bounds o measure)]
-          (set! (.-strokeStyle ctx) accent)
-          (set! (.-lineWidth ctx) 1)
-          (.setLineDash ctx [4 3])
-          (.strokeRect ctx (+ x (* k (:x b)) -3) (+ y (* k (:y b)) -3) (+ (* k (:w b)) 6) (+ (* k (:h b)) 6))
-          (.setLineDash ctx [])
-          (set! (.-fillStyle ctx) node-fill)
-          (doseq [h (if (= 1 (count sel)) (sk/handles o measure) [])]
-            (.beginPath ctx)
-            (.rect ctx (+ x (* k (:x h)) -4) (+ y (* k (:y h)) -4) 8 8)
-            (.fill ctx)
-            (.stroke ctx)))))
+    (let [os (filterv (fn [o] (and (some? o) (nil? (sketch/problem o)))) (mapv (fn [i] (get objs i)) sel))
+          several? (> (count os) 1)]
+      (doseq [[b hs] (cond-> (mapv (fn [o] [(sk/bounds o measure) (if several? [] (sk/handles o measure))]) os)
+                       ;; not while the area is still being dragged
+                       (and several? (nil? marquee)) (conj [(sk/frame os measure) (sk/frame-handles os measure)]))]
+        (set! (.-strokeStyle ctx) accent)
+        (set! (.-lineWidth ctx) 1)
+        (.setLineDash ctx [4 3])
+        (.strokeRect ctx (+ x (* k (:x b)) -3) (+ y (* k (:y b)) -3) (+ (* k (:w b)) 6) (+ (* k (:h b)) 6))
+        (.setLineDash ctx [])
+        (set! (.-fillStyle ctx) node-fill)
+        (doseq [h hs]
+          (.beginPath ctx)
+          (.rect ctx (+ x (* k (:x h)) -4) (+ y (* k (:y h)) -4) 8 8)
+          (.fill ctx)
+          (.stroke ctx))))
     (when-let [[[x0 y0] [x1 y1]] marquee]
       (set! (.-strokeStyle ctx) accent)
       (set! (.-lineWidth ctx) 1.5)
@@ -790,11 +792,11 @@
 
 (defn sketch-file
   "The sketch in `attrs` as the file it syncs to, {:canvas} for format
-  \"png\" or {:svg} with version `v` inside: exactly its :sketch-size, no
+  \"png\" or {:svg} with version `v` inside: exactly sketch/file-size, no
   background. Objects without a color are drawn in `theme`'s text color,
   not the viewer's, so everyone's page draws the same file."
   [attrs pictures theme format v]
-  (let [[w h] (sketch/size attrs)
+  (let [[w h] (sketch/file-size attrs)
         sk {:objs (sketch/objects attrs) :w w :h h :pictures pictures}]
     (if (= format "svg")
       (let [rec (svg/recorder measure)]

@@ -28,7 +28,8 @@ icon, a floor plan, a shape with notes.
 - `:sketch-size [width height]` is the pixels it takes in the node, whole
   numbers from 8 to 1920, `[240 180]` without one. The page offers 16,
   32, 64, 128, 256, 512 and 768 squares and 128×64, 160×120, 240×180,
-  320×180, 400×300, 640×480, 1024×768, 1366×768, 180×240, 768×1024.
+  320×180, 400×300, 640×480, 1024×768, 1366×768, 180×240, 768×1024,
+  and upright 9:16 ones: 180×320, 360×640, 768×1366.
 - What sticks out of the page is cut off. Later objects cover earlier.
 - Lines are 2 units wide, but never under a pixel: at 16 × 16 a line is
   25 units wide, so draw icons with few, large shapes and no text.

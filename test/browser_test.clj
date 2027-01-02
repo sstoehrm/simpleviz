@@ -1323,7 +1323,7 @@
 
 (deftest a-sketch-takes-a-large-size-from-the-menu
   (with-real-browser
-    (is (= {:file [1366 768] :node true :warnings []}
+    (is (= {:file [1366 768] :node true :upright [768 1366] :fits true :warnings []}
            (eval-on-served-page
             path "g.edn" "{:nodes {:a {:sketch [{:shape :rect :at [10 10] :size [300 100]}] :sync \"a.png\"} :b {}} :edges {[:a :b] {}}}"
             (str "(async () => {" sketch-js
@@ -1332,6 +1332,9 @@
                  " r.file = await until(async () => { const resp = await fetch('api/file?path=a.png'); if (!resp.ok) return null;"
                  "  const b = await createImageBitmap(await resp.blob()); return b.width === 1366 && [b.width, b.height]; });"
                  " r.node = !!(await until(() => { const i = st().scene.items.find(i => i.id === 'n:a'); return i.w >= 1366 && i.h >= 768; }));"
+                 " const u = $('#sketch-size'); u.value = '768x1366'; u.dispatchEvent(new Event('change', {bubbles: true}));"
+                 " r.upright = await until(() => { const i = st().scene.items.find(i => i.id === 'n:a'); return i.h >= 1366 && i.w < 1366 && [...st().graph.nodes.a.attrs['sketch-size']]; });"
+                 " const q = $('#sketch-canvas').getBoundingClientRect(); r.fits = q.height > q.width && q.bottom <= innerHeight;"
                  " r.warnings = st().graph.warnings; return r; })()"))))))
 
 (deftest an-export-writes-its-output-and-no-synced-sketch

@@ -785,7 +785,8 @@ page, and the node shows it above its name.
   comments inside it are lost. Ctrl+Z in the sketch undoes
   what you changed since you opened it. Esc closes it.
 - **Size** is the pixels the sketch takes in the node: squares from 16 × 16
-  to 768 × 768 and rectangles up to 1366 × 768. In the file, any
+  to 768 × 768 and rectangles up to 1366 × 768, or upright
+  (9:16) 768 × 1366. In the file, any
   `:sketch-size [width height]` from 8 to 1920 works. The drawing grows and
   shrinks with the size; what no longer fits the page is cut off, and shows
   dimmed in the editor.

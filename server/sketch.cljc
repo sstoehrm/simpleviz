@@ -17,7 +17,9 @@
 ;; what the page's size selector offers, pixels
 (def SQUARES [[16 16] [32 32] [64 64] [128 128] [256 256] [512 512] [768 768]])
 (def RECTANGLES [[128 64] [160 120] [240 180] [320 180] [400 300] [640 480] [1024 768] [1366 768]
-                 [180 240] [768 1024]])
+                 [180 240] [768 1024]
+                 ;; 9:16, a phone
+                 [180 320] [360 640] [768 1366]])
 
 (def SHAPES ["rect" "ellipse" "line" "arrow" "text" "pen" "image"])
 

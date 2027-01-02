@@ -40,11 +40,11 @@
 
 (test "moving keeps whole numbers and the object's middle on the page"
   (fn []
-    (assert/deepEqual (:at (sk/move rect 5.4 -3 [400 300] measure)) [15 17])
-    (assert/deepEqual (:at (sk/move rect -500 0 [400 300] measure)) [-50 20])
-    (let [l (sk/move line 10 10 [400 300] measure)]
+    (assert/deepEqual (:at (first (sk/move [rect] 5.4 -3 [400 300] measure))) [15 17])
+    (assert/deepEqual (:at (first (sk/move [rect] -500 0 [400 300] measure))) [-50 20])
+    (let [l (first (sk/move [line] 10 10 [400 300] measure))]
       (assert/deepEqual [(:from l) (:to l)] [[10 10] [110 10]]))
-    (assert/deepEqual (:points (sk/move pen 1 1 [400 300] measure)) [[1 1] [11 11] [21 1]])))
+    (assert/deepEqual (:points (first (sk/move [pen] 1 1 [400 300] measure))) [[1 1] [11 11] [21 1]])))
 
 (test "handles: corners, a line's ends, a text's size, none for a pen stroke"
   (fn []
@@ -77,8 +77,31 @@
 
 (test "order: front and back"
   (fn []
-    (assert/deepEqual (sk/to-front ["a" "b" "c"] 0) ["b" "c" "a"])
-    (assert/deepEqual (sk/to-back ["a" "b" "c"] 2) ["c" "a" "b"])))
+    (assert/deepEqual (sk/to-front ["a" "b" "c"] [0]) ["b" "c" "a"])
+    (assert/deepEqual (sk/to-back ["a" "b" "c"] [2]) ["c" "a" "b"])
+    ;; several keep their order among themselves
+    (assert/deepEqual (sk/to-front ["a" "b" "c" "d"] [0 2]) ["b" "d" "a" "c"])
+    (assert/deepEqual (sk/to-back ["a" "b" "c" "d"] [1 3]) ["b" "d" "a" "c"])
+    (assert/deepEqual (sk/without ["a" "b" "c"] [0 2]) ["b"])
+    (assert/deepEqual (sk/replaced ["a" "b" "c"] [0 2] ["x" "y"]) ["x" "b" "y"])))
+
+(test "an area takes what is wholly inside, dragged from any corner"
+  (fn []
+    (let [objs [rect line {:shape "star"} pen label]]
+      (assert/deepEqual (sk/in-area objs [-1 -1] [115 75] measure) [0 1 3 4])
+      (assert/deepEqual (sk/in-area objs [115 75] [-1 -1] measure) [0 1 3 4])
+      ;; the rectangle and the line stick out
+      (assert/deepEqual (sk/in-area objs [60 40] [0 0] measure) [3 4])
+      (assert/deepEqual (sk/in-area objs [200 200] [200 200] measure) []))))
+
+(test "several move as one, stopped when the first middle reaches the page's edge"
+  (fn []
+    (let [near {:shape "rect" :at [0 0] :size [20 20]}
+          far {:shape "rect" :at [100 50] :size [20 20]}]
+      (assert/deepEqual (mapv :at (sk/move [near far] 5 7 [400 300] measure)) [[5 7] [105 57]])
+      (assert/deepEqual (mapv :at (sk/move [near far] -50 0 [400 300] measure)) [[-10 0] [90 50]])
+      ;; on a page smaller than they are apart they stay
+      (assert/deepEqual (mapv :at (sk/move [near far] 5 0 [50 300] measure)) [[0 0] [100 50]]))))
 
 (test "objects as EDN: :shape a keyword, the keys in their usual order, others kept"
   (fn []

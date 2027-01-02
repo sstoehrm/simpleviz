@@ -10,9 +10,14 @@
 
 (def DEFAULT-SIZE [240 180])
 
+;; the shortest and longest side a :sketch-size may have, pixels
+(def MIN-PIXELS 8)
+(def MAX-PIXELS 1920)
+
 ;; what the page's size selector offers, pixels
-(def SQUARES [[16 16] [32 32] [64 64] [128 128] [256 256]])
-(def RECTANGLES [[128 64] [160 120] [240 180] [320 180] [400 300] [180 240]])
+(def SQUARES [[16 16] [32 32] [64 64] [128 128] [256 256] [512 512] [768 768]])
+(def RECTANGLES [[128 64] [160 120] [240 180] [320 180] [400 300] [640 480] [1024 768] [1366 768]
+                 [180 240] [768 1024]])
 
 (def SHAPES ["rect" "ellipse" "line" "arrow" "text" "pen" "image"])
 
@@ -27,7 +32,7 @@
   "Is v a :sketch-size, [width height] in whole pixels?"
   [v]
   (and (vector? v) (= 2 (count v))
-       (every? (fn [n] (and (number? n) (<= 8 n 1024) (zero? (mod n 1)))) v)))
+       (every? (fn [n] (and (number? n) (<= MIN-PIXELS n MAX-PIXELS) (zero? (mod n 1)))) v)))
 
 (defn size
   "The [width height] in pixels the sketch in `attrs` shows at."

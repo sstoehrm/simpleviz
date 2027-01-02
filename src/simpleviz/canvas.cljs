@@ -736,9 +736,11 @@
 (defn paint-sketch!
   "Paint the sketch editor: `objs` of a sketch shown at `size` [w h]
   pixels on canvas element el, which shows `area` (sketch-area), what
-  is outside the page dimmed; the object at index `sel` with its
-  handles. Strokes are as thick, to the page, as in the node."
-  [el {:keys [objs size area sel pictures]}]
+  is outside the page dimmed; the objects at the indexes `sel` framed,
+  a single one with its handles; `marquee` [[x0 y0] [x1 y1]], in page
+  units, the area being selected. Strokes are as thick, to the page, as
+  in the node."
+  [el {:keys [objs size area sel marquee pictures]}]
   (let [ctx (.getContext el "2d")
         dpr (or (.-devicePixelRatio js/window) 1)
         cw (.-clientWidth el)
@@ -764,20 +766,27 @@
     (set! (.-strokeStyle ctx) (:sub @palette))
     (set! (.-lineWidth ctx) 1)
     (.strokeRect ctx (- x 0.5) (- y 0.5) (inc (* k pw)) (inc (* k ph)))
-    (when (and (some? sel) (some? (get objs sel)) (nil? (sketch/problem (get objs sel))))
-      (let [o (get objs sel)
-            b (sk/bounds o measure)]
-        (set! (.-strokeStyle ctx) accent)
-        (set! (.-lineWidth ctx) 1)
-        (.setLineDash ctx [4 3])
-        (.strokeRect ctx (+ x (* k (:x b)) -3) (+ y (* k (:y b)) -3) (+ (* k (:w b)) 6) (+ (* k (:h b)) 6))
-        (.setLineDash ctx [])
-        (set! (.-fillStyle ctx) node-fill)
-        (doseq [h (sk/handles o measure)]
-          (.beginPath ctx)
-          (.rect ctx (+ x (* k (:x h)) -4) (+ y (* k (:y h)) -4) 8 8)
-          (.fill ctx)
-          (.stroke ctx))))))
+    (doseq [o (mapv (fn [i] (get objs i)) sel)]
+      (when (and (some? o) (nil? (sketch/problem o)))
+        (let [b (sk/bounds o measure)]
+          (set! (.-strokeStyle ctx) accent)
+          (set! (.-lineWidth ctx) 1)
+          (.setLineDash ctx [4 3])
+          (.strokeRect ctx (+ x (* k (:x b)) -3) (+ y (* k (:y b)) -3) (+ (* k (:w b)) 6) (+ (* k (:h b)) 6))
+          (.setLineDash ctx [])
+          (set! (.-fillStyle ctx) node-fill)
+          (doseq [h (if (= 1 (count sel)) (sk/handles o measure) [])]
+            (.beginPath ctx)
+            (.rect ctx (+ x (* k (:x h)) -4) (+ y (* k (:y h)) -4) 8 8)
+            (.fill ctx)
+            (.stroke ctx)))))
+    (when-let [[[x0 y0] [x1 y1]] marquee]
+      (set! (.-strokeStyle ctx) accent)
+      (set! (.-lineWidth ctx) 1.5)
+      (.setLineDash ctx [6 4])
+      (.strokeRect ctx (+ x (* k (js/Math.min x0 x1))) (+ y (* k (js/Math.min y0 y1)))
+                   (* k (js/Math.abs (- x1 x0))) (* k (js/Math.abs (- y1 y0))))
+      (.setLineDash ctx []))))
 
 (defn sketch-file
   "The sketch in `attrs` as the file it syncs to, {:canvas} for format

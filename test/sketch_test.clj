@@ -10,6 +10,8 @@
 (deftest a-size-is-two-whole-numbers-of-pixels
   (is (= [64 64] (sketch/size {:sketch-size [64 64]})))
   (is (= sketch/DEFAULT-SIZE (sketch/size {})))
+  (is (= [1920 1080] (sketch/size {:sketch-size [1920 1080]})))
+  (is (every? sketch/size? (concat sketch/SQUARES sketch/RECTANGLES)) "what the page offers")
   (doseq [bad [[64] [0 10] [64 2000] "64x64" [64.5 10] [7 7]]]
     (is (= sketch/DEFAULT-SIZE (sketch/size {:sketch-size bad})) (pr-str bad))))
 
@@ -43,7 +45,7 @@
   (is (= [] (warnings "{:nodes {:a {:sketch [] :sketch-size [64 64] :sync \"a.png\"}}}")))
   (is (= ["node \"a\": :sketch object 2: :size must be [width height], above 0; not drawn"]
          (warnings "{:nodes {:a {:sketch [{:shape :rect :at [0 0] :size [1 1]} {:shape :rect :at [0 0]}]}}}")))
-  (is (= ["node \"a\": :sketch-size must be [width height] in pixels, whole numbers from 8 to 1024; shown at 240 × 180"]
+  (is (= ["node \"a\": :sketch-size must be [width height] in pixels, whole numbers from 8 to 1920; shown at 240 × 180"]
          (warnings "{:nodes {:a {:sketch [] :sketch-size [1 1]}}}")))
   (is (= ["node \"a\": :sync must name a .png or .svg file"]
          (warnings "{:nodes {:a {:sketch [] :sync \"a.jpg\"}}}")))

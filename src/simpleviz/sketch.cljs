@@ -94,19 +94,39 @@
 (defn- whole [n] (js/Math.round n))
 (defn- tenth [n] (/ (js/Math.round (* 10 n)) 10))
 
-(defn move
-  "Object o moved by dx, dy; its middle stays on the page [pw ph], so it
-  can't get lost."
-  [o dx dy [pw ph] measure]
-  (let [{:keys [x y w h]} (bounds o measure)
-        within (fn [d mid size] (whole (- (js/Math.max 0 (js/Math.min size (+ mid d))) mid)))
-        dx (within dx (+ x (/ w 2)) pw)
-        dy (within dy (+ y (/ h 2)) ph)
-        by (fn [[px py]] [(tenth (+ px dx)) (tenth (+ py dy))])]
+(defn in-area
+  "The indexes of the objects wholly inside the rectangle between corners
+  [x0 y0] and [x1 y1]."
+  [objs [x0 y0] [x1 y1] measure]
+  (let [l (js/Math.min x0 x1) r (js/Math.max x0 x1)
+        t (js/Math.min y0 y1) b (js/Math.max y0 y1)]
+    (filterv (fn [i]
+               (let [o (nth objs i)]
+                 (when (nil? (fmt/problem o))
+                   (let [{:keys [x y w h]} (bounds o measure)]
+                     (and (<= l x) (<= (+ x w) r) (<= t y) (<= (+ y h) b))))))
+             (range (count objs)))))
+
+(defn- shift [o dx dy]
+  (let [by (fn [[px py]] [(tenth (+ px dx)) (tenth (+ py dy))])]
     (case (:shape o)
       ("line" "arrow") (assoc o :from (by (:from o)) :to (by (:to o)))
       "pen" (assoc o :points (mapv by (:points o)))
       (assoc o :at (by (:at o))))))
+
+(defn move
+  "Objects `os` moved together by dx, dy; the middle of each stays on the
+  page [pw ph], so none can get lost."
+  [os dx dy [pw ph] measure]
+  (let [bs (mapv (fn [o] (bounds o measure)) os)
+        within (fn [d mids size]
+                 (let [lo (- (apply js/Math.min mids))
+                       hi (- size (apply js/Math.max mids))]
+                   ;; further apart than the page is wide: they stay
+                   (if (> lo hi) 0 (whole (js/Math.max lo (js/Math.min hi d))))))
+        dx (within dx (mapv (fn [{:keys [x w]}] (+ x (/ w 2))) bs) pw)
+        dy (within dy (mapv (fn [{:keys [y h]}] (+ y (/ h 2))) bs) ph)]
+    (mapv (fn [o] (shift o dx dy)) os)))
 
 (defn handles
   "The points [{:id :x :y}] object o is resized by."
@@ -185,9 +205,15 @@
         (when (> ps 1) {:shape "pen" :points pts}))
       nil)))
 
-(defn without [objs i] (into (vec (.slice objs 0 i)) (.slice objs (inc i))))
-(defn to-front [objs i] (conj (without objs i) (nth objs i)))
-(defn to-back [objs i] (into [(nth objs i)] (without objs i)))
+;; `is`: indexes, ascending; the objects there keep their order
+(defn picked [objs is] (mapv (fn [i] (nth objs i)) is))
+(defn without [objs is] (vec (.filter objs (fn [_ i] (not (.includes is i))))))
+(defn to-front [objs is] (into (without objs is) (picked objs is)))
+(defn to-back [objs is] (into (picked objs is) (without objs is)))
+(defn replaced
+  "`objs` with `os` in the places `is`."
+  [objs is os]
+  (vec (.map objs (fn [o i] (let [k (.indexOf is i)] (if (neg? k) o (nth os k)))))))
 
 (def ^:private KEYS ["shape" "at" "size" "from" "to" "points" "src" "text" "font-size" "color" "fill"])
 

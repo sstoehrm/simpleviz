@@ -769,9 +769,14 @@ A node can hold a drawing. Select it and press `a s` (add ▸ sketch), or
 double-click the sketch of a node that has one: it opens large over the
 page, and the node shows it above its name.
 
-- Tools: select (`v`), rectangle (`r`), ellipse (`o`), line (`l`), arrow
+- Tools: select (`v`), area (`s`), rectangle (`r`), ellipse (`o`), line (`l`), arrow
   (`a`), text (`t`), pen (`p`) and picture (`i`), a picture file of the
   served folder.
+- To select several objects, drag an area around them: with select from an
+  empty spot, with area from anywhere, also on top of an object. It takes
+  what is wholly inside; with Shift it adds to the selection, and Shift+click
+  adds or removes one object. Moving, arrow keys, color, fill, `d`, `]`, `[`
+  and Delete then act on all of them.
 - With select, drag an object to move it and its handles to resize it;
   Shift keeps its proportions. Arrow keys nudge it, by 10 with Shift. `d`
   duplicates, `]` and `[` bring it to the front and the back, Delete
@@ -780,9 +785,9 @@ page, and the node shows it above its name.
   comments inside it are lost. Ctrl+Z in the sketch undoes
   what you changed since you opened it. Esc closes it.
 - **Size** is the pixels the sketch takes in the node: squares from 16 × 16
-  to 256 × 256 and a few rectangles. In the file, any `:sketch-size
-  [width height]` from 8 to 1024 works. The drawing keeps its place when
-  the size changes; what no longer fits the page is cut off, and shows
+  to 768 × 768 and rectangles up to 1366 × 768. In the file, any
+  `:sketch-size [width height]` from 8 to 1920 works. The drawing grows and
+  shrinks with the size; what no longer fits the page is cut off, and shows
   dimmed in the editor.
 - **Sync to** names a `.png` or `.svg`, relative to the graph's file, that
   the sketch is written to whenever it changes, at that size and without a

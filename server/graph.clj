@@ -475,7 +475,7 @@
             (when-not (or (nil? (:font-size o)) (and (number? (:font-size o)) (pos? (:font-size o))))
               (warn! at ":font-size must be a number above 0")))))
     (when-not (or (nil? sketch-size) (sketch/size? sketch-size))
-      (warn! ":sketch-size must be [width height] in pixels, whole numbers from 8 to 1024; shown at "
+      (warn! ":sketch-size must be [width height] in pixels, whole numbers from " sketch/MIN-PIXELS " to " sketch/MAX-PIXELS "; shown at "
              (str/join " × " sketch/DEFAULT-SIZE)))
     (when-not (or (nil? sync) (sketch/sync-path? sync))
       (warn! ":sync must name a .png or .svg file"))

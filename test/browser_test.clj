@@ -1270,6 +1270,36 @@
                  " key('Escape'); key('Escape'); r.closed = !!(await until(() => !$('#sketch')));"
                  " const i = st().scene.items[0]; r.size = [i.w, i.h]; return r; })()"))))))
 
+(deftest an-area-selects-the-sketch-objects-inside-it
+  (with-real-browser
+    (is (= {:empty-spot [1 2] :moved [[0 0] [60 70] [130 70]] :pressed [1] :over [1 2] :tool "select"
+            :shifted [2] :cancelled [2] :red [nil "#e03131" "#e03131"] :copies [3 4] :left 1}
+           (eval-on-served-page
+            path "g.edn" (str "{:nodes {:a {:name \"a\" :sketch-size [64 64] :sketch [{:shape :rect :at [0 0] :size [300 300]}"
+                              " {:shape :rect :at [50 50] :size [40 40]} {:shape :rect :at [120 50] :size [40 40]}]}}}")
+            (str "(async () => {" sketch-js
+                 " const P = [400, 400], r = {}, at = () => st().sketch.objs.map(o => o.at), sel = () => [...st().sketch.sel];"
+                 " const saved = async f => until(async () => f(await source()));"
+                 " const ev = (t, [x, y], m) => { const c = $('#sketch-canvas'), q = c.getBoundingClientRect(), k = q.width / 420;"
+                 "  c.dispatchEvent(new PointerEvent(t, {clientX: q.left + (x + 10) * k, clientY: q.top + (y + 10) * k, bubbles: true, pointerId: 1, button: 0, ...m})); };"
+                 " await open('n:a');"
+                 ;; from an empty spot, up and left
+                 " drag(P, [350, 200], [100, 100], [20, 20]); r['empty-spot'] = sel();"
+                 " drag(P, [60, 60], [65, 70], [70, 80]);"
+                 " await saved(s => s.includes(':at [60 70]') && s.includes(':at [130 70]')); r.moved = at();"
+                 ;; a click on one of them selects it alone
+                 " drag(P, [70, 80]); r.pressed = sel();"
+                 ;; the area tool starts on top of the large rectangle too
+                 " key('s'); drag(P, [30, 30], [200, 200]); r.over = sel(); r.tool = st().sketch.tool;"
+                 " ev('pointerdown', [70, 80], {shiftKey: true}); ev('pointerup', [70, 80], {shiftKey: true}); r.shifted = sel();"
+                 " key('s'); ev('pointerdown', [30, 30], {shiftKey: true}); ev('pointermove', [200, 200], {shiftKey: true}); key('Escape');"
+                 " ev('pointerup', [200, 200]); r.cancelled = sel();"
+                 " ev('pointerdown', [30, 30], {shiftKey: true}); ev('pointermove', [110, 200], {shiftKey: true}); ev('pointerup', [110, 200], {shiftKey: true});"
+                 " $('.swatch[title=red]').click(); await saved(s => s.split('#e03131').length === 3); r.red = st().sketch.objs.map(o => o.color ?? null);"
+                 " key('d'); await until(() => st().sketch.objs.length === 5); r.copies = sel();"
+                 " key('s'); drag(P, [30, 30], [250, 250]); key('Delete');"
+                 " await saved(s => !s.includes('#e03131')); r.left = st().sketch.objs.length; return r; })()"))))))
+
 (deftest a-synced-sketch-is-written-as-a-picture-and-follows
   ;; drawn at its own size, shown by the node that names the file, and
   ;; written again when the graph file changes
@@ -1290,6 +1320,19 @@
                  " r.follows = !!(await until(async () => { const p = await load(); return p && p.at(32, 8)[3] === 0; }));"
                  " r.svg = (await (await fetch('api/file?path=out%2Fb.svg')).text()).includes('stroke=');"
                  " return r; })()"))))))
+
+(deftest a-sketch-takes-a-large-size-from-the-menu
+  (with-real-browser
+    (is (= {:file [1366 768] :node true :warnings []}
+           (eval-on-served-page
+            path "g.edn" "{:nodes {:a {:sketch [{:shape :rect :at [10 10] :size [300 100]}] :sync \"a.png\"} :b {}} :edges {[:a :b] {}}}"
+            (str "(async () => {" sketch-js
+                 " await open('n:a'); const s = $('#sketch-size'); s.value = '1366x768'; s.dispatchEvent(new Event('change', {bubbles: true}));"
+                 " await until(async () => (await source()).includes(':sketch-size [1366 768]')); const r = {};"
+                 " r.file = await until(async () => { const resp = await fetch('api/file?path=a.png'); if (!resp.ok) return null;"
+                 "  const b = await createImageBitmap(await resp.blob()); return b.width === 1366 && [b.width, b.height]; });"
+                 " r.node = !!(await until(() => { const i = st().scene.items.find(i => i.id === 'n:a'); return i.w >= 1366 && i.h >= 768; }));"
+                 " r.warnings = st().graph.warnings; return r; })()"))))))
 
 (deftest an-export-writes-its-output-and-no-synced-sketch
   (when-let [path (:path (browser/find-browser))]

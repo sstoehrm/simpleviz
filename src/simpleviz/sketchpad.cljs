@@ -8,7 +8,8 @@
 ;; drawn, moved and resized. Each finished change is saved as the node's
 ;; attribute, so undo, steps and live reload are the graph's own. Open
 ;; is state's :sketch:
-;;   {:id node id  :ro view only  :objs the objects shown  :sel index
+;;   {:id node id  :ro view only  :objs the objects shown  :sel the
+;;    indexes of those selected, ascending
 ;;    :tool  :color  :fill for what is drawn next  :typing {:i :text :obj}
 ;;    :files the pictures to pick from  :query  :error}
 ;; DOM-only, like canvas; app hands it what it needs (init!).
@@ -39,8 +40,10 @@
 (def ^:private wanted (js/Map.))
 ;; edits saved since the editor opened: what its undo may take back
 (def ^:private posted (atom 0))
-;; the press being dragged: {:kind :i :handle :start :pts :objs}, :objs
-;; what shows until it is let go
+;; the press being dragged: {:kind :sel :handle :start :pts :objs}, :objs
+;; what shows until it is let go, :sel the indexes selected meanwhile; a
+;; "move" has the object pressed as :pressed, an "area" its corner :to and
+;; what was selected :before
 (def ^:private gesture (atom nil))
 
 (defn- same? [a b] (= (js/JSON.stringify a) (js/JSON.stringify b)))
@@ -55,7 +58,7 @@
       (cond
         (nil? objs) (swap! (state) assoc :sketch nil)
         (and (nil? (:typing p)) (not (same? objs (:objs p))))
-        (patch! {:objs objs :sel (when (= (count objs) (count (:objs p))) (:sel p))})))))
+        (patch! {:objs objs :sel (if (= (count objs) (count (:objs p))) (:sel p) [])})))))
 
 (defn- ^:async post-one! [ops undo?]
   (try
@@ -90,7 +93,7 @@
                   (post-one! [(editor/set-attr-op (target id) "sketch" (sk/edn objs) false)] false)))))))
 
 (defn- change!
-  "The sketch is `objs` now, with object `sel` selected."
+  "The sketch is `objs` now, with those at the indexes `sel` selected."
   [objs sel]
   (patch! {:objs objs :sel sel})
   (save!))
@@ -111,7 +114,7 @@
     (when (or (some? objs) (not ro?))
       (reset! gesture nil)
       (swap! (state) assoc :chord nil
-             :sketch {:id id :ro ro? :objs (or objs []) :sel nil :tool "select" :color nil :fill false
+             :sketch {:id id :ro ro? :objs (or objs []) :sel [] :tool "select" :color nil :fill false
                       :typing nil :files nil :query "" :error nil})
       (when (nil? objs)
         (send! [(editor/set-attr-op (target id) "sketch" "[]" false)]))
@@ -129,7 +132,7 @@
 (defn- takes-text? [o] (contains? #{"rect" "ellipse" "text"} (:shape o)))
 
 (defn- type-into! [i]
-  (patch! {:sel i :tool "select" :typing {:i i :text (or (:text (get (:objs (pad)) i)) "")}}))
+  (patch! {:sel [i] :tool "select" :typing {:i i :text (or (:text (get (:objs (pad)) i)) "")}}))
 
 (defn- commit-typing!
   "Take the text typed. Runs again when the field then leaves the page
@@ -140,12 +143,12 @@
           blank? (= "" (.trim text))]
       (patch! {:typing nil})
       (cond
-        (some? obj) (when-not blank? (change! (conj objs (assoc obj :text text)) (count objs)))
+        (some? obj) (when-not blank? (change! (conj objs (assoc obj :text text)) [(count objs)]))
         (nil? (get objs i)) nil
         (= text (or (:text (get objs i)) "")) nil
-        (and blank? (= "text" (:shape (get objs i)))) (change! (sk/without objs i) nil)
-        blank? (change! (assoc objs i (dissoc (get objs i) :text)) i)
-        :else (change! (assoc objs i (assoc (get objs i) :text text)) i)))))
+        (and blank? (= "text" (:shape (get objs i)))) (change! (sk/without objs [i]) [])
+        blank? (change! (assoc objs i (dissoc (get objs i) :text)) [i])
+        :else (change! (assoc objs i (assoc (get objs i) :text text)) [i])))))
 
 (defn- typing-view
   "The field over the object typed into, as large as it draws there."
@@ -187,7 +190,8 @@
                     (assoc shown (:i typing) (if (= "text" (:shape o)) nil (dissoc o :text))))
                   shown)]
       (canvas/paint-sketch! el {:objs shown :size (size-now) :area (area-now)
-                                :sel (when-not ro (if (some? @gesture) (:i @gesture) sel))
+                                :sel (cond ro [] (some? @gesture) (:sel @gesture) :else sel)
+                                :marquee (let [g (or @gesture {})] (when (= "area" (:kind g)) [(:start g) (:to g)]))
                                 :pictures (or (:pictures (or (node-of @(state)) {})) {})}))))
 
 (defn- point-of [e]
@@ -211,6 +215,14 @@
     (and (some? color) (not= "image" (:shape o))) (assoc :color color)
     (and fill (contains? #{"rect" "ellipse"} (:shape o))) (assoc :fill true)))
 
+(defn- area-from!
+  "Start selecting the area dragged from x, y, joining `before`."
+  [x y before objs]
+  (patch! {:sel before})
+  (reset! gesture {:kind "area" :sel before :before before :start [x y] :to [x y] :objs objs}))
+
+(defn- joined [a b n] (filterv (fn [i] (or (.includes a i) (.includes b i))) (range n)))
+
 (defn- press! [e]
   (commit-typing!)
   (let [{:keys [objs sel tool ro] :as p} (pad)
@@ -219,13 +231,17 @@
       (try (.setPointerCapture (.-currentTarget e) (.-pointerId e)) (catch :default _ nil))
       (case tool
         "select"
-        (let [o (when (some? sel) (get objs sel))
+        (let [o (when (= 1 (count sel)) (get objs (nth sel 0)))
               h (when (and (some? o) (nil? (sketch/problem o))) (handle-at o x y k))
               i (when (nil? h) (sk/hit objs x y (* 6 k) canvas/measure))]
-          (cond (some? h) (reset! gesture {:kind "resize" :i sel :handle (:id h) :start [x y] :objs objs})
-                (some? i) (do (patch! {:sel i})
-                              (reset! gesture {:kind "move" :i i :start [x y] :objs objs}))
-                :else (patch! {:sel nil})))
+          (cond (some? h) (reset! gesture {:kind "resize" :sel sel :handle (:id h) :start [x y] :objs objs})
+                (and (some? i) (.-shiftKey e))
+                (patch! {:sel (if (.includes sel i) (filterv (fn [j] (not= i j)) sel) (joined sel [i] (count objs)))})
+                (some? i) (let [sel (if (.includes sel i) sel [i])]
+                            (patch! {:sel sel})
+                            (reset! gesture {:kind "move" :sel sel :pressed i :start [x y] :objs objs}))
+                :else (area-from! x y (if (.-shiftKey e) sel []) objs)))
+        "area" (area-from! x y (if (.-shiftKey e) sel []) objs)
         "text"
         (let [i (sk/hit objs x y (* 6 k) canvas/measure)]
           ;; the field must outlive this press, which takes the focus
@@ -234,40 +250,47 @@
           ;; click types into the shape itself
           (if (and (some? i) (= "text" (:shape (get objs i))))
             (type-into! i)
-            (patch! {:sel nil :tool "select"
+            (patch! {:sel [] :tool "select"
                      :typing {:i nil :text "" :obj (with-look {:shape "text" :at [(js/Math.round x) (js/Math.round (- y 9))] :text ""} p)}})))
         ("rect" "ellipse" "line" "arrow" "pen")
-        (reset! gesture {:kind "draw" :i nil :start [x y] :pts [[x y]] :objs objs})
+        (reset! gesture {:kind "draw" :sel [] :start [x y] :pts [[x y]] :objs objs})
         nil))))
 
 (defn- drag! [e]
-  (when-let [{:keys [kind i handle start pts]} @gesture]
+  (when-let [{:keys [kind sel handle start pts before]} @gesture]
     (let [{:keys [objs tool] :as p} (pad)
           {:keys [x y]} (point-of e)
           [x0 y0] start
-          page (sketch/page (size-now))
-          o (get objs i)]
+          page (sketch/page (size-now))]
       (swap! gesture merge
              (case kind
-               "move" {:objs (assoc objs i (sk/move o (- x x0) (- y y0) page canvas/measure))}
-               "resize" {:objs (assoc objs i (sk/resize o handle x y (or (.-shiftKey e) (= "image" (:shape o))) canvas/measure))}
+               "move" {:objs (sk/replaced objs sel (sk/move (sk/picked objs sel) (- x x0) (- y y0) page canvas/measure))}
+               "resize" (let [i (nth sel 0)
+                              o (get objs i)]
+                          {:objs (assoc objs i (sk/resize o handle x y (or (.-shiftKey e) (= "image" (:shape o))) canvas/measure))})
+               "area" {:to [x y] :sel (joined before (sk/in-area objs start [x y] canvas/measure) (count objs))}
                "draw" (let [pts (if (= tool "pen") (conj pts [x y]) [start [x y]])
                             o (sk/drawn tool pts page)]
                         {:pts pts :objs (if (some? o) (conj objs (with-look o p)) objs)})))
       (paint!))))
 
 (defn- release! [_]
-  (when-let [{:keys [kind i pts] :as g} @gesture]
+  (when-let [{:keys [kind sel pressed pts] :as g} @gesture]
     (reset! gesture nil)
     (let [{:keys [objs tool] :as p} (pad)]
-      (if (= kind "draw")
+      (case kind
+        "draw"
         (let [o (sk/drawn tool pts (sketch/page (size-now)))]
           ;; the pen stays in hand, for the next stroke
           (when-not (= tool "pen") (patch! {:tool "select"}))
           (if (some? o)
-            (change! (conj objs (with-look o p)) (when-not (= tool "pen") (count objs)))
+            (change! (conj objs (with-look o p)) (if (= tool "pen") [] [(count objs)]))
             (paint!)))
-        (if (same? objs (:objs g)) (paint!) (change! (:objs g) i))))
+        "area" (do (patch! {:sel sel :tool "select"}) (paint!))
+        (cond (not (same? objs (:objs g))) (change! (:objs g) sel)
+              ;; a click on one of several selects it alone
+              (some? pressed) (do (patch! {:sel [pressed]}) (paint!))
+              :else (paint!))))
     (adopt!)))
 
 (defn- cancel-gesture! []
@@ -284,7 +307,7 @@
 ;; --- pictures -------------------------------------------------------------
 
 (defn- ^:async pick-pictures! []
-  (patch! {:files [] :query "" :sel nil})
+  (patch! {:files [] :query "" :sel []})
   (try
     (let [st @(state)
           q (str "?file=" (js/encodeURIComponent (or (:path (:graph st)) "")))
@@ -307,7 +330,7 @@
             h (js/Math.max 1 (js/Math.round (* k h)))]
         (when-let [{:keys [objs]} (pad)]
           (change! (conj objs {:shape "image" :src src :at [(js/Math.round (/ (- pw w) 2)) (js/Math.round (/ (- ph h) 2))] :size [w h]})
-                   (count objs))))
+                   [(count objs)])))
       (catch :default _ (patch! {:error (str path " is not a picture the browser shows.")})))))
 
 (defn- pictures-view [{:keys [files query loaded]}]
@@ -332,7 +355,7 @@
 ;; --- the tools ------------------------------------------------------------
 
 (def ^:private TOOLS
-  [["select" "Select" "v"] ["rect" "Rectangle" "r"] ["ellipse" "Ellipse" "o"] ["line" "Line" "l"]
+  [["select" "Select" "v"] ["area" "Area" "s"] ["rect" "Rectangle" "r"] ["ellipse" "Ellipse" "o"] ["line" "Line" "l"]
    ["arrow" "Arrow" "a"] ["text" "Text" "t"] ["pen" "Pen" "p"] ["image" "Picture" "i"]])
 
 ;; readable on a light and on a dark page
@@ -341,29 +364,44 @@
 
 (defn- take-tool! [tool]
   (commit-typing!)
-  (patch! {:tool tool :files nil :sel nil})
+  ;; what is selected stays for an area, which Shift adds to it
+  (patch! {:tool tool :files nil :sel (if (= tool "area") (:sel (pad)) [])})
   (when (= tool "image") (pick-pictures!)))
 
 (defn- restyle!
-  "Give the selected object `f`, or with none what is drawn next `m`."
+  "Give each selected object `f`, and what is drawn next `m`."
   [m f]
   (let [{:keys [objs sel]} (pad)]
     (patch! m)
-    (when (some? (get objs sel)) (change! (assoc objs sel (f (get objs sel))) sel))))
+    (when (seq sel) (change! (sk/replaced objs sel (mapv f (sk/picked objs sel))) sel))))
 
 (defn- remove! []
   (let [{:keys [objs sel]} (pad)]
-    (when (some? (get objs sel)) (change! (sk/without objs sel) nil))))
+    (when (seq sel) (change! (sk/without objs sel) []))))
+
+(defn- last-of
+  "The last indexes of n objects, as many as `sel`."
+  [n sel]
+  (vec (range (- n (count sel)) n)))
 
 (defn- duplicate! []
   (let [{:keys [objs sel]} (pad)]
-    (when-let [o (get objs sel)]
-      (change! (conj objs (sk/move o 12 12 (sketch/page (size-now)) canvas/measure)) (count objs)))))
+    (when (seq sel)
+      (change! (into objs (sk/move (sk/picked objs sel) 12 12 (sketch/page (size-now)) canvas/measure))
+               (last-of (+ (count objs) (count sel)) sel)))))
+
+(defn- to-front! []
+  (let [{:keys [objs sel]} (pad)]
+    (when (seq sel) (change! (sk/to-front objs sel) (last-of (count objs) sel)))))
+
+(defn- to-back! []
+  (let [{:keys [objs sel]} (pad)]
+    (when (seq sel) (change! (sk/to-back objs sel) (vec (range (count sel)))))))
 
 (defn- nudge! [dx dy]
   (let [{:keys [objs sel]} (pad)]
-    (when-let [o (get objs sel)]
-      (change! (assoc objs sel (sk/move o dx dy (sketch/page (size-now)) canvas/measure)) sel))))
+    (when (seq sel)
+      (change! (sk/replaced objs sel (sk/move (sk/picked objs sel) dx dy (sketch/page (size-now)) canvas/measure)) sel))))
 
 (defn- btn [label title on-click & [m]]
   [:button (merge {:type "button" :title title :on-click (fn [_] (on-click))} m) label])
@@ -402,9 +440,17 @@
               :on-keydown (fn [e] (when (= (.-key e) "Enter") (.blur (.-target e))))}]]))
 
 (defn- tools-view [{:keys [tool color fill objs sel]} attrs]
-  (let [o (get objs sel)
-        color (if (some? o) (:color o) color)
-        fill (if (some? o) (true? (:fill o)) fill)]
+  (let [os (sk/picked objs sel)
+        none? (empty? os)
+        colored (filterv (fn [o] (not= "image" (:shape o))) os)
+        fillable (filterv (fn [o] (contains? #{"rect" "ellipse"} (:shape o))) os)
+        ;; of several, what they share; "mixed" lights no button
+        color (cond none? color
+                    (empty? colored) nil
+                    (every? (fn [o] (= (:color o) (:color (first colored)))) colored) (:color (first colored))
+                    :else "mixed")
+        fill (if none? fill (and (seq fillable) (every? (fn [o] (true? (:fill o))) fillable)))
+        fill (boolean fill)]
     [:div {:class "sketch-tools" :role "toolbar" :aria-label "Sketch tools"}
      (into [:div {:class "sketch-group"}]
            (mapv (fn [[id label k]]
@@ -420,15 +466,15 @@
                                    :on-click (fn [_] (restyle! {:color c} (fn [o] (if (= "image" (:shape o)) o (assoc o :color c)))))}])
                        COLORS)
                  (btn "Fill" "Fill rectangles and ellipses" (fn [] (restyle! {:fill (not fill)}
-                                                                             (fn [o] (cond (true? (:fill o)) (dissoc o :fill)
+                                                                             (fn [o] (cond fill (dissoc o :fill)
                                                                                            (contains? #{"rect" "ellipse"} (:shape o)) (assoc o :fill true)
                                                                                            :else o))))
                       {:aria-pressed (str fill) :class (when fill "on")})))
      [:div {:class "sketch-group"}
-      (btn "Duplicate" "Duplicate (d)" duplicate! {:disabled (nil? o)})
-      (btn "To front" "To the front (])" (fn [] (change! (sk/to-front objs sel) (dec (count objs)))) {:disabled (nil? o)})
-      (btn "To back" "To the back ([)" (fn [] (change! (sk/to-back objs sel) 0)) {:disabled (nil? o)})
-      (btn "Delete" "Delete (Del)" remove! {:disabled (nil? o)})
+      (btn "Duplicate" "Duplicate (d)" duplicate! {:disabled none?})
+      (btn "To front" "To the front (])" to-front! {:disabled none?})
+      (btn "To back" "To the back ([)" to-back! {:disabled none?})
+      (btn "Delete" "Delete (Del)" remove! {:disabled none?})
       (btn "Undo" "Undo (Ctrl+Z)" undo!)]
      [:div {:class "sketch-group"} (size-select (sketch/size attrs)) (sync-field attrs)]]))
 
@@ -462,7 +508,7 @@
 (defn key!
   "A key pressed while the editor is open; it has them all."
   [e]
-  (let [{:keys [ro files sel tool objs]} (pad)
+  (let [{:keys [ro files sel tool]} (pad)
         k (.-key e)
         tag (.-tagName (or (.-activeElement js/document) {}))
         field? (or (= tag "INPUT") (= tag "SELECT") (= tag "TEXTAREA"))
@@ -473,7 +519,7 @@
       (= k "Escape") (cond (some? files) (patch! {:files nil :tool "select"})
                            field? (.blur (.-activeElement js/document))
                            (some? @gesture) (cancel-gesture!)
-                           (or (some? sel) (not= tool "select")) (patch! {:sel nil :tool "select"})
+                           (or (seq sel) (not= tool "select")) (patch! {:sel [] :tool "select"})
                            :else (close!))
       (or ro field?) nil
       (and ctrl? (= (.toLowerCase k) "z")) (does undo!)
@@ -485,8 +531,8 @@
       (= k "ArrowDown") (does (fn [] (nudge! 0 step)))
       (.-altKey e) nil
       (= k "d") (does duplicate!)
-      (and (= k "]") (some? (get objs sel))) (does (fn [] (change! (sk/to-front objs sel) (dec (count objs)))))
-      (and (= k "[") (some? (get objs sel))) (does (fn [] (change! (sk/to-back objs sel) 0)))
+      (= k "]") (does to-front!)
+      (= k "[") (does to-back!)
       :else (when-let [tool (some (fn [[id _ key]] (when (= key k) id)) TOOLS)]
               (does (fn [] (take-tool! tool)))))))
 

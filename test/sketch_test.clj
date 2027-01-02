@@ -11,9 +11,30 @@
   (is (= [64 64] (sketch/size {:sketch-size [64 64]})))
   (is (= sketch/DEFAULT-SIZE (sketch/size {})))
   (is (= [1920 1080] (sketch/size {:sketch-size [1920 1080]})))
-  (is (every? sketch/size? (concat sketch/SQUARES sketch/RECTANGLES)) "what the page offers")
   (doseq [bad [[64] [0 10] [64 2000] "64x64" [64.5 10] [7 7]]]
     (is (= sketch/DEFAULT-SIZE (sketch/size {:sketch-size bad})) (pr-str bad))))
+
+(deftest a-ratio-and-a-scale-make-the-size
+  (is (= [240 135] (sketch/size {:sketch-ratio [16 9]})))
+  (is (= [1366 768] (sketch/size {:sketch-ratio [16 9] :sketch-scale :huge})))
+  (is (= [360 640] (sketch/size {:sketch-ratio [9 16] :sketch-scale "large"})))
+  (is (= [120 90] (sketch/size {:sketch-scale :small})))
+  (is (= [32 32] (sketch/size {:sketch-size [32 32] :sketch-ratio [16 9] :sketch-scale :huge})) "pixels count first")
+  (is (every? sketch/ratio? sketch/RATIOS))
+  (doseq [bad [[16] [0 1] [11 1] [1.5 1] "16:9" [101 100]]]
+    (is (= [240 180] (sketch/size {:sketch-ratio bad})) (pr-str bad))))
+
+(deftest a-size-in-pixels-has-a-ratio-and-a-nearest-scale
+  (is (= [16 9] (sketch/ratio {:sketch-size [1366 768]})) "as good as 16:9")
+  (is (= [2 1] (sketch/ratio {:sketch-size [128 64]})))
+  (is (nil? (sketch/scale {:sketch-size [64 64]})))
+  (is (= "medium" (sketch/scale {})))
+  (is (= ["small" "medium" "large" "huge"] (map sketch/nearest-scale [[64 64] [180 240] [300 768] [1024 768]]))))
+
+(deftest a-file-is-large-unless-its-size-was-given-in-pixels
+  (is (= [1920 1080] (sketch/file-size {:sketch-ratio [16 9] :sketch-scale :small})))
+  (is (= [32 32] (sketch/file-size {:sketch-size [32 32]})))
+  (is (= [240 180] (sketch/file-size {})) "as the files written so far"))
 
 (deftest the-page-has-the-sizes-proportions
   (is (= [400 400] (mapv long (sketch/page [16 16]))))
@@ -47,6 +68,11 @@
          (warnings "{:nodes {:a {:sketch [{:shape :rect :at [0 0] :size [1 1]} {:shape :rect :at [0 0]}]}}}")))
   (is (= ["node \"a\": :sketch-size must be [width height] in pixels, whole numbers from 8 to 1920; shown at 240 × 180"]
          (warnings "{:nodes {:a {:sketch [] :sketch-size [1 1]}}}")))
+  (is (= ["node \"a\": :sketch-ratio must be [width height] like [16 9], whole numbers from 1 to 100, neither over ten times the other; shown as 4:3"
+          "node \"a\": :sketch-scale must be one of :small, :medium, :large, :huge"]
+         (warnings "{:nodes {:a {:sketch [] :sketch-ratio [0 1] :sketch-scale :giant}}}")))
+  (is (= ["node \"a\": the :sketch-size counts, not the :sketch-ratio or :sketch-scale"]
+         (warnings "{:nodes {:a {:sketch [] :sketch-size [64 64] :sketch-scale :large}}}")))
   (is (= ["node \"a\": :sync must name a .png or .svg file"]
          (warnings "{:nodes {:a {:sketch [] :sync \"a.jpg\"}}}")))
   (is (= ["node \"a\": the :sketch shows instead of the :image"]

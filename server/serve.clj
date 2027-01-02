@@ -673,7 +673,7 @@
               pictures (into (sorted-map) (map (fn [[src p]] [src (if (contains? written (:path p)) "synced" (content-hash (io/file root-f (:path p))))]))
                              (:pictures n))
               v (when (some? f)
-                  (str (sha1-hex (.getBytes (pr-str [1 (sketch/objects attrs) (sketch/size attrs) (:theme g) pictures]) "UTF-8"))
+                  (str (sha1-hex (.getBytes (pr-str [1 (sketch/objects attrs) (sketch/file-size attrs) (:theme g) pictures]) "UTF-8"))
                        " " (path-from (.getParentFile f) graph-f)))
               ;; the graph that wrote the file, when it is another one
               owner (when-let [from (some-> mark (str/split #" " 2) second)]

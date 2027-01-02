@@ -1321,18 +1321,63 @@
                  " r.svg = (await (await fetch('api/file?path=out%2Fb.svg')).text()).includes('stroke=');"
                  " return r; })()"))))))
 
-(deftest a-sketch-takes-a-large-size-from-the-menu
+(deftest a-sketch-takes-a-ratio-and-a-scale-in-place-of-pixels
   (with-real-browser
-    (is (= {:file [1366 768] :node true :warnings []}
+    (is (= {:before ["1:1" "" "64 × 64 px"] :wide [240 135] :huge [1366 768] :file [1920 1080] :upright [768 1366]
+            :gone true :warnings []}
            (eval-on-served-page
-            path "g.edn" "{:nodes {:a {:sketch [{:shape :rect :at [10 10] :size [300 100]}] :sync \"a.png\"} :b {}} :edges {[:a :b] {}}}"
+            path "g.edn" "{:nodes {:a {:sketch [{:shape :rect :at [10 10] :size [300 100]}] :sketch-size [64 64] :sync \"a.png\"} :b {}} :edges {[:a :b] {}}}"
             (str "(async () => {" sketch-js
-                 " await open('n:a'); const s = $('#sketch-size'); s.value = '1366x768'; s.dispatchEvent(new Event('change', {bubbles: true}));"
-                 " await until(async () => (await source()).includes(':sketch-size [1366 768]')); const r = {};"
+                 " const pick = (id, v) => { const s = $(id); s.value = v; s.dispatchEvent(new Event('change', {bubbles: true})); };"
+                 " const shown = (w, h) => until(() => { const k = st().scene.items.find(i => i.id === 'n:a').sketch; return k.w === w && k.h === h && [k.w, k.h]; });"
+                 " await open('n:a'); const r = {}, sc = $('#sketch-scale');"
+                 " r.before = [$('#sketch-ratio').value, sc.value, sc.selectedOptions[0].textContent];"
+                 " pick('#sketch-ratio', '16:9'); await until(async () => (await source()).includes(':sketch-ratio [16 9]'));"
+                 " pick('#sketch-scale', 'medium'); r.wide = await shown(240, 135);"
+                 " pick('#sketch-scale', 'huge'); r.huge = await shown(1366, 768);"
                  " r.file = await until(async () => { const resp = await fetch('api/file?path=a.png'); if (!resp.ok) return null;"
-                 "  const b = await createImageBitmap(await resp.blob()); return b.width === 1366 && [b.width, b.height]; });"
-                 " r.node = !!(await until(() => { const i = st().scene.items.find(i => i.id === 'n:a'); return i.w >= 1366 && i.h >= 768; }));"
+                 "  const b = await createImageBitmap(await resp.blob()); return b.width === 1920 && [b.width, b.height]; });"
+                 " pick('#sketch-ratio', '9:16'); r.upright = await shown(768, 1366);"
+                 " const src = await source(); r.gone = !src.includes('sketch-size') && src.includes(':sketch-scale :huge');"
                  " r.warnings = st().graph.warnings; return r; })()"))))))
+
+(deftest several-sketch-objects-are-resized-together
+  (with-real-browser
+    (is (= {:resized [[20 20 80 40] [140 60 80 80]] :sel [0 1] :undone [[20 20 40 40] [80 60 40 80]]}
+           (eval-on-served-page
+            path "g.edn" (str "{:nodes {:a {:name \"a\" :sketch-ratio [1 1] :sketch [{:shape :rect :at [20 20] :size [40 40]}"
+                              " {:shape :ellipse :at [80 60] :size [40 80]}]}}}")
+            (str "(async () => {" sketch-js
+                 " const P = [400, 400], r = {}, boxes = () => st().sketch.objs.map(o => [...o.at, ...o.size]);"
+                 " await open('n:a'); key('s'); drag(P, [5, 5], [150, 150]);"
+                 " drag(P, [120, 140], [180, 140], [220, 140]);"
+                 " await until(async () => (await source()).includes(':size [80 80]')); r.resized = boxes(); r.sel = [...st().sketch.sel];"
+                 " document.dispatchEvent(new KeyboardEvent('keydown', {key: 'z', ctrlKey: true, bubbles: true}));"
+                 " await until(() => boxes()[1][2] === 40); r.undone = boxes(); return r; })()"))))))
+
+(deftest a-sketch-zooms-and-draws-where-the-pointer-is
+  (with-real-browser
+    (is (= {:fixed true :zoomed true :drawn true :panned true :still 2 :middle true :all [nil "100%"] :keys ["150%" "100%"]}
+           (eval-on-served-page
+            path "g.edn" "{:nodes {:a {:name \"a\" :sketch-ratio [1 1] :sketch [{:shape :rect :at [300 300] :size [40 40]}]}}}"
+            (str "(async () => {" sketch-js
+                 " await open('n:a'); const c = $('#sketch-canvas'), r = {}, view = () => st().sketch.view, near = (a, b) => Math.abs(a - b) < 1.5;"
+                 " const q = () => c.getBoundingClientRect(), whole = {x: -10, y: -10, w: 420, h: 420};"
+                 " const at = (fx, fy) => { const a = view() ?? whole; return [a.x + fx * a.w, a.y + fy * a.h]; };"
+                 " const ev = (t, fx, fy, m) => c.dispatchEvent(new PointerEvent(t, {clientX: q().left + fx * q().width, clientY: q().top + fy * q().height, bubbles: true, cancelable: true, pointerId: 1, button: 0, ...m}));"
+                 " const before = at(.25, .25);"
+                 " for (let i = 0; i < 10; i++) c.dispatchEvent(new WheelEvent('wheel', {deltaY: -100, clientX: q().left + .25 * q().width, clientY: q().top + .25 * q().height, bubbles: true, cancelable: true}));"
+                 " r.fixed = near(at(.25, .25)[0], before[0]) && near(at(.25, .25)[1], before[1]); r.zoomed = view().w < 170;"
+                 ;; a rectangle drawn lands on the page where the pointer was
+                 " const p = at(.2, .2), p2 = at(.6, .5); key('r'); ev('pointerdown', .2, .2); ev('pointermove', .6, .5); ev('pointerup', .6, .5);"
+                 " const o = await until(() => st().sketch.objs[1]); r.drawn = near(o.at[0], p[0]) && near(o.at[1], p[1]) && near(o.size[0], p2[0] - p[0]);"
+                 " const x = view().x; key(' '); ev('pointerdown', .5, .5); ev('pointermove', .3, .5); ev('pointerup', .3, .5);"
+                 " document.dispatchEvent(new KeyboardEvent('keyup', {key: ' ', bubbles: true}));"
+                 " r.panned = near(view().x - x, .2 * view().w) && !st().sketch.grab; r.still = st().sketch.objs.length;"
+                 " const y = view().y; ev('pointerdown', .5, .5, {button: 1}); ev('pointermove', .5, .4, {button: 1}); ev('pointerup', .5, .4, {button: 1}); r.middle = near(view().y - y, .1 * view().h);"
+                 " const label = async () => { await sleep(60); return $('#sketch-zoom').textContent; };"
+                 " key('0'); r.all = [view() ?? null, await label()]; key('+'); r.keys = [await label()]; key('-'); r.keys.push(await label());"
+                 " return r; })()"))))))
 
 (deftest an-export-writes-its-output-and-no-synced-sketch
   (when-let [path (:path (browser/find-browser))]

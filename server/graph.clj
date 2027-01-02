@@ -464,7 +464,7 @@
   (doseq [{:keys [id attrs]} (sort-by :id (vals nodes))
           :let [objs (sketch/objects attrs)
                 warn! (fn [& parts] (warn! (apply str "node \"" id "\": " parts)))
-                {:keys [sketch-size sync image]} attrs]
+                {:keys [sketch-size sketch-ratio sketch-scale sync image]} attrs]
           :when (some? objs)]
     (doseq [[i o] (map-indexed vector objs)
             :let [at (str ":sketch object " (inc i) ": ")]]
@@ -476,7 +476,14 @@
               (warn! at ":font-size must be a number above 0")))))
     (when-not (or (nil? sketch-size) (sketch/size? sketch-size))
       (warn! ":sketch-size must be [width height] in pixels, whole numbers from " sketch/MIN-PIXELS " to " sketch/MAX-PIXELS "; shown at "
-             (str/join " × " sketch/DEFAULT-SIZE)))
+             (str/join " × " (sketch/size attrs))))
+    (when-not (or (nil? sketch-ratio) (sketch/ratio? sketch-ratio))
+      (warn! ":sketch-ratio must be [width height] like [16 9], whole numbers from 1 to 100, neither over ten times the other; shown as "
+             (str/join ":" (sketch/ratio attrs))))
+    (when-not (or (nil? sketch-scale) (sketch/scale? sketch-scale))
+      (warn! ":sketch-scale must be one of " (str/join ", " (map (fn [[n]] (str ":" n)) sketch/SCALES))))
+    (when (and (sketch/size? sketch-size) (or (some? sketch-ratio) (some? sketch-scale)))
+      (warn! "the :sketch-size counts, not the :sketch-ratio or :sketch-scale"))
     (when-not (or (nil? sync) (sketch/sync-path? sync))
       (warn! ":sync must name a .png or .svg file"))
     (when (and (string? image) (paths/picture-path? (str/trim image)))

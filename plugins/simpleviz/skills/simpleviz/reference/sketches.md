@@ -8,7 +8,8 @@ icon, a floor plan, a shape with notes.
 
 ```clojure
 {:nodes {:login {:name "Login page"
-                 :sketch-size [240 180]
+                 :sketch-ratio [4 3]
+                 :sketch-scale :medium
                  :sync "img/login.png"
                  :sketch [{:shape :rect :at [20 20] :size [360 260]}
                           {:shape :rect :at [60 60] :size [280 40] :text "User name"}
@@ -22,13 +23,15 @@ icon, a floor plan, a shape with notes.
 ## The page
 
 - Coordinates are page units, x to the right and y down, whatever the
-  size in pixels: the longer side of the page is 400. `:sketch-size
-  [240 180]` makes a page of 400 × 300, `[64 64]` one of 400 × 400,
-  `[180 240]` one of 300 × 400.
-- `:sketch-size [width height]` is the pixels it takes in the node, whole
-  numbers from 8 to 1920, `[240 180]` without one. The page offers 16,
-  32, 64, 128, 256, 512 and 768 squares and 128×64, 160×120, 240×180,
-  320×180, 400×300, 640×480, 1024×768, 1366×768, 180×240, 768×1024.
+  size: the longer side of the page is 400. `:sketch-ratio [4 3]` makes a
+  page of 400 × 300, `[1 1]` one of 400 × 400, `[9 16]` one of 225 × 400.
+- `:sketch-ratio [width height]`: whole numbers from 1 to 100, `[4 3]`
+  without one. The page offers 1:1, 4:3, 16:9, 3:4 and 9:16.
+- `:sketch-scale` is how large the node shows it, the longer side `:small`
+  120, `:medium` 240 (without one), `:large` 640 or `:huge` 1366. The
+  drawing is a vector graphic: lines and text grow with it.
+- `:sketch-size [width height]` instead of the two is an exact size in
+  pixels, 8 to 1920 a side: for icons.
 - What sticks out of the page is cut off. Later objects cover earlier.
 - Lines are 2 units wide, but never under a pixel: at 16 × 16 a line is
   25 units wide, so draw icons with few, large shapes and no text.
@@ -52,7 +55,8 @@ light and dark. A `:color` is one like `"#1971c2"`, not a name.
 ## `:sync`: the sketch as a picture file
 
 `:sync "img/login.png"` (or `.svg`) beside `:sketch` has the sketch
-written to that file, at exactly `:sketch-size`, with no background. An
+written to that file, with no background: an `.svg` is sharp at any size,
+a `.png` 1920 pixels on its longer side, or exactly `:sketch-size`. An
 md page (`![login](img/login.png)`), another node's `:image` or your
 code can then use it.
 
